@@ -4,8 +4,8 @@
   --landing-rule: #343432;
   --landing-text: #eeeeec;
   --landing-muted: #a5a5a0;
-  --landing-yellow: #f0da49;
-  --landing-cyan: #63c5ea;
+  --landing-yellow: var(--yellow);
+  --landing-cyan: var(--cyan);
   width: min(88rem, calc(100% - 4rem));
   margin: 2rem auto 3rem;
   border: 1px solid var(--landing-rule);
@@ -121,8 +121,8 @@
 }
 
 .landing-primary:not(:disabled):hover {
-  background: #f8e675;
-  border-color: #f8e675;
+  background: var(--yellow-hover);
+  border-color: var(--yellow-hover);
 }
 
 .landing-primary:disabled { opacity: 0.6; }

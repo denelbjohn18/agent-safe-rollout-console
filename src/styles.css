@@ -10,9 +10,9 @@
   --line-strong: #696963;
   --text: #eeeeec;
   --muted: #a5a5a0;
-  --yellow: #f0da49;
-  --yellow-hover: #f8e675;
-  --cyan: #63c5ea;
+  --yellow: #f5d903;
+  --yellow-hover: #ffe216;
+  --cyan: #2ec8ee;
   --error: #ffad9f;
   --mono: 'Geist Mono', ui-monospace, monospace;
   --stage-pad: clamp(1rem, 3vw, 1.625rem);

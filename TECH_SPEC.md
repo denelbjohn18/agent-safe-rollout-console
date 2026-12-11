@@ -1,6 +1,6 @@
 # Technical spec
 
-Use the existing React/Vite, Node/Express, and MongoDB starter. Keep Docker Compose for local development. For the hosted demo, serve the Vite build and Express API together on one HTTPS origin using a Render web service and MongoDB Atlas. Use the host’s `PORT` and keep `MONGODB_URI` and credentials in server environment settings. The app simulates the deployment controller by changing a stored rollout’s state. [Render Express deployment guide](https://render.com/docs/deploy-node-express-app) · [Atlas cluster setup](https://www.mongodb.com/docs/atlas/tutorial/deploy-free-tier-cluster/)
+Use the existing React/Vite, Node/Express, and MongoDB starter. Keep Docker Compose for local development. For the hosted demo, use Vercel to serve the Vite build and route `/api/*` to the Express function on the same HTTPS origin. MongoDB Atlas stores the demo data. Keep `MONGODB_URI` and credentials in server environment settings. The app simulates the deployment controller by changing a stored rollout’s state. [Vercel deployment setup](DEPLOYMENT.md)
 
 ## Permissions and API
 

@@ -31,7 +31,7 @@ It reads `.env`, calls HTTP, then independently checks the MongoDB audit records
 
 Run `npm run build` and, after stopping the dev server, `npm start` to serve the built frontend and API together on port 3001. When you finish developing, `docker compose stop` stops MongoDB and keeps its data.
 
-For local hosting preparation, see [Render deployment readiness](DEPLOYMENT.md). The entry point accepts the host's `PORT`, with `BIND_HOST` available for isolated loopback checks. Deployment and publication remain separate actions.
+For the Vercel host and Atlas connection, see [deployment setup](DEPLOYMENT.md). The local production entry point accepts `PORT` and supports `BIND_HOST` for isolated loopback checks.
 
 ## Browser walkthrough
 

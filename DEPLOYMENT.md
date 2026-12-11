@@ -1,68 +1,30 @@
-# Render deployment readiness
+# Vercel deployment
 
-This is a local deployment preparation guide. No Render service, Atlas cluster, public push, or deployment was created by this milestone. The coordinator reported that Render CLI status returned `401` and the public GitHub origin was still empty. Those external prerequisites remain separate from the verified local application.
+Vercel serves the Vite build from `dist` and routes `/api/*` to the Express function. Both use the same HTTPS origin. The app stores each reviewer workspace in MongoDB Atlas and seeds it at sign-in. [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite) · [Atlas integration](https://www.mongodb.com/docs/atlas/reference/partner-integrations/vercel/)
 
-## Service settings
+## Project and database
 
-Use a Render **Node web service** with the repository root as its working directory once the source is published through an authorized step.
+Use the `agent-safe-rollout-console` Vercel project in `denelbjohn18s-projects` and the `main` branch of the [public GitHub repo](https://github.com/denelbjohn18/agent-safe-rollout-console). Link the checkout with Vercel CLI. Install MongoDB Atlas on the Free plan, provision a dedicated demo cluster, and connect it only to this project’s Production environment. [MongoDB Atlas on Vercel](https://vercel.com/marketplace/mongodbatlas/atlas)
 
-| Setting | Value |
-| --- | --- |
-| Build command | `npm ci --include=dev && npm run build` |
-| Start command | `npm start` |
-| Health check path | `/api/health` |
-| Node version | `.node-version` pins the locally tested `22.23.1`. |
+The native integration creates a dedicated Atlas project for the resource and injects its database connection into Vercel. Vercel’s dynamic outbound IPs require the integration’s broad network allowlist. Keep this cluster dedicated to the simulated rollout demo and protect access with its database credential. [Atlas network configuration for Vercel](https://www.mongodb.com/docs/atlas/reference/partner-integrations/vercel/#ip-access-lists-in-atlas-and-ip-allow-lists-in-vercel)
 
-The build explicitly includes development dependencies because Vite is needed to create `dist`. The running Express service serves both that build and `/api` from the same origin. Render supports the root `.node-version` file; a dashboard `NODE_VERSION` setting takes precedence. [Render Node version configuration](https://render.com/docs/node-version)
-
-`server/index.js` reads a numeric `PORT` and binds to `0.0.0.0` when it is provided, as Render requires. Without `PORT`, local behavior remains `127.0.0.1:3001`. `BIND_HOST` is an explicit override for isolated local checks; leave it unset on Render. Render supplies `PORT` and defaults it to `10000`. [Render port binding](https://render.com/docs/web-services#port-binding)
-
-The health route performs a MongoDB ping and returns `200` only when it succeeds, or `503` on failure. Configure an HTTP health check instead of relying only on an open TCP port. [Render health checks](https://render.com/docs/health-checks)
-
-## Server environment
-
-Configure these in Render's server environment, never in frontend variables or committed files:
+## Production environment
 
 | Variable | Hosted value |
 | --- | --- |
-| `NODE_ENV` | `production` |
-| `MONGODB_URI` | Atlas driver connection string including the intended database name. |
-| `APP_ORIGIN` | Exact canonical HTTPS origin, for example `https://<your-service>.onrender.com`, with no path or trailing slash. Use the custom domain instead if that is the canonical entry point. |
-| `DEMO_ACCESS_CODE` | A separate generated reviewer access code, shared privately. |
-| `SESSION_SECRET` | A separately generated high-entropy signing secret, such as 32 random bytes encoded as hex. |
-| `AGENT_TOKEN` | **Leave unset.** Hosted demo actions use the server-side dispatcher through reviewer sessions. |
+| `MONGODB_URI` | The Atlas connection injected into the Vercel project. |
+| `DEMO_ACCESS_CODE` | A generated reviewer access code to share privately. |
+| `SESSION_SECRET` | A separate random signing key. |
+| `APP_ORIGIN` | Optional override with the exact HTTPS origin if using a different canonical domain. Otherwise the API uses `VERCEL_PROJECT_PRODUCTION_URL` for Production. |
 
-Do not set `AGENT_WORKSPACE_ID` for the hosted walkthrough. Each sign-in creates and seeds an isolated workspace automatically; no local fixture data or seed command is required. An unset `AGENT_TOKEN` disables direct bearer-agent calls with `401` while the fixed reviewer demo actions continue to work.
+Keep secrets in Vercel’s Production environment. Leave `AGENT_TOKEN` unset so direct bearer calls are disabled. All browser demo actions run through the reviewer session and the server-side scoped dispatcher. The sign-in throttle is in memory per function instance.
 
-An Atlas URI has this shape; obtain the real value from the cluster's **Connect → Drivers** flow:
-
-```text
-mongodb+srv://<database-user>:<url-encoded-password>@<cluster-host>/release_ledger?retryWrites=true&w=majority
-```
-
-Use an Atlas database user with access to the intended database and allow the Render service's outbound IP ranges in Atlas Network Access. Atlas requires TLS and an allowed source IP. [Atlas driver connection instructions](https://www.mongodb.com/docs/atlas/driver-connection/)
-
-The service's Render **Connect → Outbound** tab lists the region-specific CIDR ranges to allow. These ranges are shared within the region; use the actual service's values rather than copying example addresses. [Render outbound IP addresses](https://render.com/docs/outbound-ip-addresses)
-
-## HTTPS, cookies, and proxy behavior
-
-Render terminates public HTTPS and forwards HTTP to the application internally. Keep `APP_ORIGIN` set to the public HTTPS origin. The reviewer module derives the cookie's `Secure` flag from that trusted configuration, so its `HttpOnly`, `SameSite=Strict` cookie works without enabling proxy trust or adding an application HTTPS redirect. Every reviewer write still checks the exact `Origin`. [Render public connection model](https://render.com/docs/web-services#connecting-from-the-public-internet)
-
-Express `trust proxy` remains at its default `false`. No guessed `true` or hop count was added. Render's current client-IP guidance distinguishes public Cloudflare ingress from private network traffic and notes that forwarded headers alone do not establish trusted ingress. Express also warns that broad proxy trust can accept caller-controlled forwarded values. [Render client-IP guidance](https://render.com/articles/host-pocketbase-on-render#making-pocketbase-see-the-real-client-ip), [Express proxy configuration](https://expressjs.com/en/guide/behind-proxies/)
-
-This has a material hosted limitation: failed sign-ins can share a throttle bucket for a proxy socket address, and the in-memory throttle is per process. Per-client hosted throttling is **not verified**. Verify the actual public/private ingress chain and forged-header behavior before selecting a trusted proxy or client-IP policy. Local tests prove that a supplied forwarded header cannot bypass the current limit.
-
-## Local production smoke check
-
-With the existing local MongoDB container running:
+## Deploy and verify
 
 ```sh
-npm run build
-npm run check:production
+vercel --prod
 ```
 
-The checker launches the real production entry point on an isolated loopback port, serves the built HTML and JavaScript, and uses a uniquely named temporary MongoDB database. It leaves the child agent token unset and supplies temporary reviewer secrets. It checks database health, HTTPS-origin cookie flags, a fixed demo run, approval, apply/retry, and persisted audit/state. Cleanup stops that child process and drops only its generated test database; it preserves the application database and running development server.
+Open the production URL and check `/api/health` for `database: connected`. In a fresh browser, sign in with the demo code, run the agent, verify the Billing denial, approve Checkout, apply and retry, then check the separate audit events and reset the workspace. Use the production alias for the walkthrough so the reviewer’s origin matches.
 
-HTTPS is simulated here by configured origin and cookie/header checks over loopback HTTP. This is not a hosted TLS or Render ingress test. The checker refuses non-loopback MongoDB URIs and never contacts Render or Atlas.
-
-Publication, Render authentication/provisioning, Atlas setup, and the final hosted browser/idle-wake check remain outstanding. No credentials or services were provisioned to bypass those steps.
+For local setup and testing, see [README.md](README.md). `npm run check:production` verifies the built app on loopback with temporary MongoDB data. A hosted browser run verifies the Vercel routing, TLS, cookies, and Atlas connection.

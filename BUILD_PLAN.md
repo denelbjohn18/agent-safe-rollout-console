@@ -1,6 +1,6 @@
 # Build plan
 
-**Status: awaiting your review.** Start implementation after you review the five planning files and give the go-ahead in this chat.
+**Status: approved.** The implementation and browser walkthrough have passed locally. The GitHub source is public, and the hosted verification is pending.
 
 Use this chat to record scope decisions, coordinate milestones, and surface blockers. After review, the coordinator can delegate independent work, check the combined changes, and report what passed before moving on. Use one writer per file and keep each milestone small enough to review on its own.
 
@@ -15,7 +15,7 @@ Use this chat to record scope decisions, coordinate milestones, and surface bloc
 
 If time gets tight, keep the core flow, permission tests, and recording. Leave log filters, per-tool rate limits, and a live MCP adapter for later.
 
-The public repo is [agent-safe-rollout-console](https://github.com/denelbjohn18/agent-safe-rollout-console). Test the hosted link after an idle period as well as during the demo. A free Render service can take about a minute to wake. [Render free service limits](https://render.com/docs/free#spinning-down-on-idle)
+The public repo is [agent-safe-rollout-console](https://github.com/denelbjohn18/agent-safe-rollout-console). Use Vercel with MongoDB Atlas for the hosted walkthrough. Test the production link in a fresh browser and again after an idle period. [Deployment setup](DEPLOYMENT.md)
 
 ## Code0 during the build
 

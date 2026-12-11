@@ -12,11 +12,17 @@ async function signIn(page, landingScreenshot) {
   await page.goto('/')
   const start = page.getByRole('button', { name: 'Start guided demo', exact: true })
   await expect(start).toBeInViewport()
-  await expect(page.getByLabel(/access code/i)).toBeHidden()
-  if (landingScreenshot) await page.screenshot({ path: landingScreenshot, fullPage: true })
+  const accessInput = page.getByLabel(/access code/i)
+  const signInButton = page.getByRole('button', { name: /^Sign in$/i })
+  await expect(accessInput).toBeHidden()
+  if (landingScreenshot) {
+    await expectLaptopStage(page, start, page.getByRole('figure'))
+    await page.screenshot({ path: landingScreenshot, fullPage: true })
+  }
   await start.click()
-  await page.getByLabel(/access code/i).fill(accessCode)
-  await page.getByRole('button', { name: /^Sign in$/i }).click()
+  if (landingScreenshot) await expectLaptopStage(page, accessInput, signInButton)
+  await accessInput.fill(accessCode)
+  await signInButton.click()
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
 }
 
@@ -34,17 +40,20 @@ function requestDetails(page) {
   return page.getByRole('region', { name: 'Pause request details' }).locator('summary').filter({ hasText: /^Request details$/ })
 }
 
-async function runAndReview(page) {
+async function runAndReview(page, { verifyLaptopFit = false } = {}) {
   await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Run demo agent', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Review pause request', exact: true })).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Demo agent outcomes' }).getByRole('listitem')
+  const review = page.getByRole('button', { name: 'Review pause request', exact: true })
+  const outcomes = page.getByRole('list', { name: 'Demo agent outcomes' })
+  await expect(review).toBeVisible()
+  await expect(outcomes.getByRole('listitem')
     .filter({ hasText: 'Billing' }).getByText('Denied', { exact: true })).toBeVisible()
+  if (verifyLaptopFit) await expectLaptopStage(page, outcomes, review)
   const saved = await workspace(page)
   expect(saved.pauseRequests).toHaveLength(1)
   expect(saved.pauseRequests[0].status).toBe('pending')
   expect(saved.auditEvents.some((event) => event.target.service === 'Billing' && event.outcome === 'Denied')).toBe(true)
-  await page.getByRole('button', { name: 'Review pause request', exact: true }).click()
+  await review.click()
   await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Run demo agent', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toHaveCount(0)
@@ -72,34 +81,43 @@ async function expectNoHorizontalOverflow(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 }
 
-test('reviewer completes the persisted request, approval, apply, and duplicate walkthrough', async ({ page }) => {
+async function expectLaptopStage(page, ...elements) {
+  await expectNoHorizontalOverflow(page)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+  for (const element of elements) await expect(element).toBeInViewport({ ratio: 1 })
+}
+
+test('reviewer completes the persisted walkthrough at 1280×600', async ({ page }) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.setViewportSize({ width: 1280, height: 600 })
   await signIn(page, test.info().outputPath('landing.png'))
-  await expect(page.getByRole('region', { name: 'Error rate evidence' }).getByText('v42', { exact: true })).toBeVisible()
+  const evidence = page.getByRole('region', { name: 'Error rate evidence' })
+  await expect(evidence.getByText('v42', { exact: true })).toBeVisible()
   await expect(page.getByText('5.2%', { exact: true })).toBeVisible()
   await expect(page.getByText('0.4%', { exact: true })).toBeVisible()
   const rolloutDetails = page.getByRole('region', { name: 'Checkout rollout' })
   await expect(rolloutDetails.getByText('Rolling out', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('10% traffic', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('CI Passed', { exact: true }).filter({ visible: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Run demo agent', exact: true })).toBeInViewport()
-  await expect(page.getByText('5.2%', { exact: true })).toBeInViewport()
-  await expect(page.getByText('0.4%', { exact: true })).toBeInViewport()
+  await expectLaptopStage(page, evidence, page.getByRole('button', { name: 'Run demo agent', exact: true }))
   const seeded = await workspace(page)
   expect(checkout(seeded)).toMatchObject({ state: 'rolling', trafficPercent: 10, revision: 1, ci: { verdict: 'passed' } })
   await page.screenshot({ path: test.info().outputPath('rollouts.png'), fullPage: true })
 
-  const selected = await runAndReview(page)
-  await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeInViewport()
+  const selected = await runAndReview(page, { verifyLaptopFit: true })
+  const approve = page.getByRole('button', { name: 'Approve pause', exact: true })
+  const preview = page.getByRole('region', { name: 'Change preview' })
+  await expectLaptopStage(page, evidence, preview, approve)
   const requestId = page.getByText(selected.id, { exact: true })
   await expect(requestId).toBeHidden()
   await requestDetails(page).click()
   await expect(requestId).toBeVisible()
   await requestDetails(page).click()
-  await page.getByRole('button', { name: 'Approve pause', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await approve.click()
+  const apply = page.getByRole('button', { name: 'Run agent apply', exact: true })
+  await expectLaptopStage(page, preview, apply)
   await expect(page.getByRole('region', { name: 'Pause request details' })
     .getByText('Approved · waiting for agent', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Pause request details' })
@@ -109,8 +127,9 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
   expect(approved.pauseRequests[0].status).toBe('approved')
   await page.screenshot({ path: test.info().outputPath('approved.png'), fullPage: true })
 
-  await page.getByRole('button', { name: 'Run agent apply', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Retry agent apply', exact: true })).toBeVisible()
+  await apply.click()
+  const retry = page.getByRole('button', { name: 'Retry agent apply', exact: true })
+  await expectLaptopStage(page, preview, retry)
   const viewAudit = page.getByRole('button', { name: 'View audit log', exact: true })
   await expect(viewAudit).toHaveCount(0)
   const applied = await workspace(page)
@@ -122,13 +141,14 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
 
   const duplicateResponse = page.waitForResponse((response) =>
     response.url().endsWith('/api/reviewer/demo/apply') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: 'Retry agent apply', exact: true }).click()
+  await retry.click()
   expect((await duplicateResponse).status()).toBe(409)
   await expect(page.getByRole('status')).toContainText(/Already applied/i)
-  await expect(page.getByRole('button', { name: 'Retry agent apply', exact: true })).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  await expectLaptopStage(page, viewAudit)
   await viewAudit.click()
   const audit = page.getByRole('list', { name: 'Audit events' })
-  await expect(audit).toBeVisible()
+  await expectLaptopStage(page, audit.getByRole('listitem').last())
   for (const outcome of ['Requested', 'Approved', 'Applied', 'Already applied', 'Denied']) {
     const rows = audit.getByRole('listitem').filter({ has: page.getByText(outcome, { exact: true }) })
     await expect(rows).toHaveCount(1)

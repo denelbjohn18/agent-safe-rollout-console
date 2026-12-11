@@ -83,9 +83,23 @@ strong { font-weight: 500; }
   padding: 0 1.5rem;
 }
 .console-brand { display: flex; align-items: center; gap: .75rem; font-size: .94rem; font-weight: 500; }
-.console-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 3px; width: 28px; height: 28px; }
-.console-mark i { width: 4px; height: 11px; background: var(--text); transform: skew(-21deg); }
-.console-mark i:last-child { background: var(--yellow); }
+
+.brand-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+}
+
+.brand-mark img {
+  flex: none;
+  width: 2.125em;
+  height: auto;
+  /* Match the preview's dark matte to either header background. */
+  filter: contrast(1.4) brightness(.93);
+  mix-blend-mode: lighten;
+}
 
 .guide-shell { width: min(100% - 3rem, 52.5rem); margin: 2.1rem auto 0; }
 .guide-nav ol {

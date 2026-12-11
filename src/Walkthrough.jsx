@@ -5,13 +5,6 @@ const requestLabels = { pending: 'Pending', approved: 'Approved · waiting for a
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : '—'
 
-export function Brand() {
-  return <div className="console-brand">
-    <span className="console-mark" aria-hidden="true"><i /><i /><i /></span>
-    <span>Agent-Safe Rollout Console</span>
-  </div>
-}
-
 export function Feedback({ notice, resultRef, onCurrentRollout }) {
   if (!notice) return null
   return <div className="notice" data-tone={notice.tone} role="status" tabIndex={-1} ref={resultRef}>

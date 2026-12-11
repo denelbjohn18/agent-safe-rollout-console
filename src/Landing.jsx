@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import Brand from './Brand.jsx'
 import './landing.css'
 
 export default function Landing({ checking, unavailable, onReconnect, accessCode, onAccessCodeChange, onSubmit, busy, signInError, authMessage }) {
@@ -11,10 +12,7 @@ export default function Landing({ checking, unavailable, onReconnect, accessCode
 
   return <div className="landing">
     <header className="landing-header">
-      <div className="landing-brand">
-        <span className="landing-mark" aria-hidden="true"><i /><i /><i /></span>
-        <span>Agent-Safe Rollout Console</span>
-      </div>
+      <Brand className="landing-brand" />
       <a className="landing-source" href="https://github.com/denelbjohn18/agent-safe-rollout-console">
         GitHub <span aria-hidden="true">↗</span>
       </a>

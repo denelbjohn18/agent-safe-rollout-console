@@ -29,25 +29,11 @@ body:has(.landing) { background: #0f0f0f; }
   font-weight: 500;
 }
 
-.landing-mark {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
+.landing-brand .brand-mark {
   width: 3.8rem;
   min-height: 3.8rem;
   border-right: 1px solid var(--landing-rule);
 }
-
-.landing-mark i {
-  width: 4px;
-  height: 11px;
-  background: var(--landing-text);
-  transform: skew(-21deg);
-}
-
-.landing-mark i:last-child { background: var(--landing-yellow); }
 
 .landing-source {
   display: inline-flex;
@@ -266,7 +252,7 @@ body:has(.landing) { background: #0f0f0f; }
 }
 
 @media (min-width: 761px) and (max-height: 900px) {
-  .landing-mark { min-height: clamp(2.75rem, 7vh, 3.55rem); }
+  .landing-brand .brand-mark { min-height: clamp(2.75rem, 7vh, 3.55rem); }
   .landing-intro {
     min-height: clamp(12rem, 38vh, 20.5rem);
     padding-block: clamp(1.25rem, 4.2vh, 3.5rem) clamp(1.25rem, 4vh, 3.4rem);
@@ -298,7 +284,7 @@ body:has(.landing) { background: #0f0f0f; }
 @media (max-width: 520px) {
   .landing-brand { gap: 0.65rem; font-size: 0.92rem; }
   .landing-headline h1 { font-size: clamp(2.7rem, 11.7vw, 3.65rem); }
-  .landing-mark { width: 2.55rem; min-height: 3.45rem; }
+  .landing-brand .brand-mark { width: 2.55rem; min-height: 3.45rem; }
   .landing-source { gap: 0.35rem; padding-inline: 0.75rem; }
   .landing-preview-caption { align-items: start; flex-direction: column; gap: 0.18rem; }
   .landing-flow { grid-template-columns: 1fr; }

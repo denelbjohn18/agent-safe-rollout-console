@@ -6,8 +6,9 @@ import '@fontsource/geist/latin-600.css'
 import '@fontsource/geist-mono/latin-400.css'
 import { reviewerApi } from './api.js'
 import './styles.css'
+import Brand from './Brand.jsx'
 import Landing from './Landing.jsx'
-import { ApprovalsView, AuditView, Brand, GuideNav, RolloutsView } from './Walkthrough.jsx'
+import { ApprovalsView, AuditView, GuideNav, RolloutsView } from './Walkthrough.jsx'
 
 const tabs = ['rollouts', 'approvals', 'audit']
 
@@ -272,7 +273,7 @@ function App() {
     <a className="skip-link" href="#walkthrough" onClick={(event) => { event.preventDefault(); focusStage() }}>Skip to demo</a>
     <header className="console-header">
       <div className="console-header-inner">
-        <Brand />
+        <Brand className="console-brand" />
         <button className="btn btn-quiet" ref={resetButtonRef} disabled={disabled}
           aria-expanded={resetConfirm} onClick={() => setResetConfirm(!resetConfirm)}>Reset demo</button>
       </div>

@@ -1,0 +1,257 @@
+import { test, expect } from '@playwright/test'
+import { MongoClient } from 'mongodb'
+
+const accessCode = process.env.DEMO_ACCESS_CODE
+const origin = process.env.APP_ORIGIN ?? 'http://127.0.0.1:5173'
+
+test.beforeAll(() => {
+  if (!accessCode?.trim()) throw new Error('Set DEMO_ACCESS_CODE before running the browser walkthrough.')
+})
+
+async function signIn(page) {
+  await page.goto('/')
+  await page.getByLabel(/access code/i).fill(accessCode)
+  await page.getByRole('button', { name: /^Sign in$/i }).click()
+  await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
+}
+
+async function workspace(page) {
+  const response = await page.request.get(new URL('/api/reviewer/workspace', origin).href)
+  expect(response.status()).toBe(200)
+  return (await response.json()).workspace
+}
+
+function checkout(saved) {
+  return saved.rollouts.find((rollout) => rollout.id === 'checkout-r42')
+}
+
+async function runAndReview(page) {
+  await page.getByRole('button', { name: 'Run demo agent', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review pause request', exact: true })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Demo agent outcomes' }).getByRole('listitem')
+    .filter({ hasText: 'Billing' }).getByText('Denied', { exact: true })).toBeVisible()
+  const saved = await workspace(page)
+  expect(saved.pauseRequests).toHaveLength(1)
+  expect(saved.pauseRequests[0].status).toBe('pending')
+  expect(saved.auditEvents.some((event) => event.target.service === 'Billing' && event.outcome === 'Denied')).toBe(true)
+  await page.getByRole('button', { name: 'Review pause request', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeVisible()
+  return saved.pauseRequests[0]
+}
+
+async function tabTo(page, target, maximum = 24) {
+  for (let step = 0; step < maximum; step += 1) {
+    if (await target.evaluate((element) => element === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  await expect(target).toBeFocused()
+}
+
+async function expectFocusIndicator(target) {
+  await expect(target).toBeFocused()
+  expect(await target.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0)
+      || style.boxShadow !== 'none'
+  })).toBe(true)
+}
+
+async function expectNoHorizontalOverflow(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+}
+
+test('reviewer completes the persisted request, approval, apply, and duplicate walkthrough', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await signIn(page)
+  await expect(page.getByRole('region', { name: 'Error rate evidence' }).getByText('v42', { exact: true })).toBeVisible()
+  await expect(page.getByText('5.2%', { exact: true })).toBeVisible()
+  await expect(page.getByText('0.4%', { exact: true })).toBeVisible()
+  const rolloutDetails = page.getByRole('region', { name: 'Checkout rollout' })
+  await expect(rolloutDetails.getByText('Rolling out', { exact: true })).toBeVisible()
+  await expect(rolloutDetails.getByText('10% traffic', { exact: true })).toBeVisible()
+  await expect(rolloutDetails.getByText('CI Passed', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run demo agent', exact: true })).toBeInViewport()
+  await expect(page.getByText('5.2%', { exact: true })).toBeInViewport()
+  await expect(page.getByText('0.4%', { exact: true })).toBeInViewport()
+  const seeded = await workspace(page)
+  expect(checkout(seeded)).toMatchObject({ state: 'rolling', trafficPercent: 10, revision: 1, ci: { verdict: 'passed' } })
+  await page.screenshot({ path: test.info().outputPath('rollouts.png'), fullPage: true })
+
+  const selected = await runAndReview(page)
+  await expect(page.getByText(selected.id, { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Approve pause', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Pause request details' })
+    .getByText('Approved · waiting for agent', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Pause request details' })
+    .getByText('Rolling out · 10%', { exact: true })).toBeVisible()
+  const approved = await workspace(page)
+  expect(checkout(approved)).toEqual(checkout(seeded))
+  expect(approved.pauseRequests[0].status).toBe('approved')
+  await page.screenshot({ path: test.info().outputPath('approved.png'), fullPage: true })
+
+  await page.getByRole('button', { name: 'Run agent apply', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Retry agent apply', exact: true })).toBeVisible()
+  const applied = await workspace(page)
+  expect(checkout(applied)).toEqual({ ...checkout(seeded), state: 'paused', revision: 2 })
+  expect(applied.pauseRequests[0].status).toBe('applied')
+  await expect(page.getByRole('region', { name: 'Pause request details' })
+    .getByText('Paused · 10%', { exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('applied.png'), fullPage: true })
+
+  const duplicateResponse = page.waitForResponse((response) =>
+    response.url().endsWith('/api/reviewer/demo/apply') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Retry agent apply', exact: true }).click()
+  expect((await duplicateResponse).status()).toBe(409)
+  await expect(page.getByText(/Already applied/i).first()).toBeVisible()
+  await page.getByRole('link', { name: 'Audit Log', exact: true }).click()
+  const audit = page.getByRole('list', { name: 'Audit events' })
+  await expect(audit).toBeVisible()
+  for (const outcome of ['Requested', 'Approved', 'Applied', 'Already applied']) {
+    const rows = audit.getByRole('listitem').filter({ has: page.getByText(outcome, { exact: true }) })
+    await expect(rows).toHaveCount(1)
+    await expect(rows.getByText(outcome, { exact: true }).first()).toBeVisible()
+  }
+  const persisted = await workspace(page)
+  const lifecycle = ['Requested', 'Approved', 'Applied'].map((outcome) => {
+    const events = persisted.auditEvents.filter((event) => event.requestId === selected.id && event.outcome === outcome)
+    expect(events).toHaveLength(1)
+    expect(Number.isFinite(Date.parse(events[0].time))).toBe(true)
+    return events[0]
+  })
+  expect(Date.parse(lifecycle[0].time)).toBeLessThanOrEqual(Date.parse(lifecycle[1].time))
+  expect(Date.parse(lifecycle[1].time)).toBeLessThanOrEqual(Date.parse(lifecycle[2].time))
+
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Audit Log', exact: true })).toBeVisible()
+  expect(await workspace(page)).toEqual(persisted)
+  await page.getByRole('link', { name: 'Audit Log', exact: true }).click()
+  await expect(page.getByRole('list', { name: 'Audit events' }).getByRole('listitem')
+    .filter({ has: page.getByText('Applied', { exact: true }) })).toHaveCount(1)
+  expect(errors).toEqual([])
+})
+
+test('two reviewers stay isolated and reset preserves the abandoned workspace', async ({ browser }) => {
+  const firstContext = await browser.newContext({ baseURL: origin, viewport: { width: 1280, height: 720 } })
+  const secondContext = await browser.newContext({ baseURL: origin })
+  const mongo = new MongoClient(process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27018/release_ledger', {
+    serverSelectionTimeoutMS: 2000,
+  })
+  try {
+    await mongo.connect()
+    const first = await firstContext.newPage()
+    const second = await secondContext.newPage()
+    await signIn(first)
+    await signIn(second)
+    const selected = await runAndReview(first)
+    await first.getByRole('button', { name: 'Approve pause', exact: true }).click()
+    await expect(first.getByRole('button', { name: 'Run agent apply', exact: true })).toBeVisible()
+    const firstBefore = await workspace(first)
+    const secondSelected = await runAndReview(second)
+    const secondBefore = await workspace(second)
+    expect(firstBefore._id).not.toBe(secondBefore._id)
+    expect(selected.id).not.toBe(secondSelected.id)
+    await expect(second.getByText(selected.id, { exact: true })).toHaveCount(0)
+    const storedBefore = await mongo.db().collection('workspaces').findOne({ _id: firstBefore._id })
+
+    await first.getByRole('button', { name: 'Reset demo', exact: true }).click()
+    const confirmation = first.getByRole('region', { name: 'Reset confirmation' })
+    await expect(confirmation).toBeVisible()
+    await confirmation.getByRole('button', { name: 'Confirm reset', exact: true }).click()
+    await expect(first.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
+    await expect.poll(async () => (await workspace(first))._id).not.toBe(firstBefore._id)
+    const fresh = await workspace(first)
+    expect(checkout(fresh)).toMatchObject({ state: 'rolling', trafficPercent: 10, revision: 1 })
+    expect(fresh.observations).toEqual([])
+    expect(fresh.pauseRequests).toEqual([])
+    await expect(first.getByRole('button', { name: 'Run demo agent', exact: true })).toBeInViewport()
+    await expect(first.getByText('5.2%', { exact: true })).toBeInViewport()
+    await expect(first.getByText('0.4%', { exact: true })).toBeInViewport()
+    await expect(first.getByText(selected.id, { exact: true })).toHaveCount(0)
+    await second.getByRole('button', { name: 'Refresh', exact: true }).click()
+    expect(await workspace(second)).toEqual(secondBefore)
+    await expect(second.getByText(secondSelected.id, { exact: true }).first()).toBeVisible()
+    expect(await mongo.db().collection('workspaces').findOne({ _id: firstBefore._id })).toEqual(storedBefore)
+
+    await second.getByRole('button', { name: 'Deny', exact: true }).click()
+    await expect(second.getByRole('region', { name: 'Pause request details' })
+      .getByText('Rejected', { exact: true })).toBeVisible()
+    await expect(second.getByRole('button', { name: 'Run agent apply', exact: true })).toHaveCount(0)
+    const rejected = await workspace(second)
+    expect(rejected.pauseRequests.find((request) => request.id === secondSelected.id).status).toBe('rejected')
+    expect(checkout(rejected)).toEqual(checkout(secondBefore))
+    expect(checkout(rejected)).toMatchObject({ state: 'rolling', trafficPercent: 10, ci: { verdict: 'passed' } })
+    expect(rejected.auditEvents.filter((event) => event.outcome === 'Rejected' && event.requestId === secondSelected.id)).toHaveLength(1)
+    expect(rejected.auditEvents.filter((event) => event.outcome === 'Applied')).toHaveLength(0)
+  } finally {
+    await Promise.all([firstContext.close(), secondContext.close(), mongo.close()])
+  }
+})
+
+test('390px keyboard review keeps controls focused and the evidence readable', async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    await page.goto('/')
+    await expectNoHorizontalOverflow(page)
+    const accessInput = page.getByLabel(/access code/i)
+    await accessInput.focus()
+    await page.keyboard.type(accessCode)
+    const signInButton = page.getByRole('button', { name: /^Sign in$/i })
+    await tabTo(page, signInButton)
+    await expectFocusIndicator(signInButton)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+    await expect(page.getByText('5.2%', { exact: true })).toBeVisible()
+    await expect(page.getByText('0.4%', { exact: true })).toBeVisible()
+
+    const run = page.getByRole('button', { name: 'Run demo agent', exact: true })
+    await tabTo(page, run)
+    await expectFocusIndicator(run)
+    await page.keyboard.press('Enter')
+    const review = page.getByRole('button', { name: 'Review pause request', exact: true })
+    await expect(review).toBeVisible()
+    await tabTo(page, review)
+    await expectFocusIndicator(review)
+    await page.keyboard.press('Enter')
+    const approve = page.getByRole('button', { name: 'Approve pause', exact: true })
+    await expect(approve).toBeVisible()
+    await tabTo(page, approve)
+    await expectFocusIndicator(approve)
+    await expectNoHorizontalOverflow(page)
+    await page.screenshot({ path: test.info().outputPath('mobile-approvals.png'), fullPage: true })
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? '')).toMatch(/Approved/i)
+    await expectNoHorizontalOverflow(page)
+    expect(checkout(await workspace(page))).toMatchObject({ state: 'rolling', trafficPercent: 10 })
+  } finally {
+    await context.close()
+  }
+})
+
+test('a failed workspace refresh preserves the selected request and recovers with Refresh', async ({ page }) => {
+  await signIn(page)
+  const selected = await runAndReview(page)
+  const before = await workspace(page)
+  let failReads = true
+  await page.route('**/api/reviewer/workspace', async (route) => {
+    if (failReads && route.request().method() === 'GET') return route.abort('failed')
+    return route.continue()
+  })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText(/last confirmed|stale|refresh|connection/i)
+  await expect(page.getByText(selected.id, { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('5.2%', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeVisible()
+  expect(await workspace(page)).toEqual(before)
+
+  failReads = false
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText(selected.id, { exact: true }).first()).toBeVisible()
+  expect(await workspace(page)).toEqual(before)
+})

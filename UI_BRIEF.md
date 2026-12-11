@@ -10,7 +10,7 @@ Design for a reviewer opening the hosted demo for the first time. The landing ex
 
 ## Visual direction
 
-- Use colors sampled from the Steel references after converting the screenshots’ embedded color profile to sRGB. The landing canvas is `#0f0f0f`, the demo canvas is `#11110f`, and panel surfaces are `#191917` and `#222220`. Use `#eeeeec` for headings and `#343432` for grid dividers. Use yellow `#f5d903` for the primary action and keyboard focus. The landing uses cyan `#2ec8ee` for the error-rate icon.
+- Use colors sampled from the Steel references after converting the screenshots’ embedded color profile to sRGB. The landing uses canvas `#0f0f0f`, dividers `#212121`, and muted text `#7d7d7b`. The demo uses canvas `#11110f`, surfaces `#191917` and `#222220`, dividers `#343432`, and muted text `#b2b3af`. Headings use `#eeeeec`. Yellow `#f5d903` marks the primary action and keyboard focus. Cyan `#2ec8ee` marks the landing’s error-rate icon. Status labels also use text and symbols to communicate their meaning.
 - Use self-hosted Geist for display and body text, with Geist Mono for rollout IDs and timestamps. Use fine grid lines and compact metadata to align related values. [Steel typography reference](https://www.a1.gallery/website/steel)
 - Keep the demo in a single centered column below four labeled steps. Pair values such as candidate and stable error rates in grid cells. Keep secondary rollout data and technical request details in expandable sections.
 

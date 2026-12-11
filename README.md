@@ -1,6 +1,8 @@
 # Agent-Safe Rollout Console
 
-Local React/Vite, Express, and MongoDB rollout console with a complete browser walkthrough. A credential scoped to Checkout can read its rollout, save evidence, request a pause, and apply a reviewer's five-minute approval once. Reviewer sign-ins create isolated workspaces. Applying pauses Checkout at its existing traffic percentage; Billing remains outside agent scope. The approved roadmap is in `BUILD_PLAN.md`, `TECH_SPEC.md`, and `PRD.md`.
+A React/Vite, Express, and MongoDB rollout console. A credential scoped to Checkout can read its rollout, save evidence, request a pause, and apply a reviewer's five-minute approval once. Reviewer sign-ins create isolated workspaces. Applying pauses Checkout at its existing traffic percentage. Billing is outside the agent's scope. The approved roadmap is in `BUILD_PLAN.md`, `TECH_SPEC.md`, and `PRD.md`.
+
+Open the [hosted demo](https://agent-safe-rollout-console.vercel.app) and enter the reviewer access code provided separately. The walkthrough runs in the browser. Vercel hosts the app, and MongoDB Atlas stores the demo state.
 
 ## Run locally
 
@@ -35,7 +37,7 @@ For the Vercel host and Atlas connection, see [deployment setup](DEPLOYMENT.md).
 
 ## Browser walkthrough
 
-Open [the local console](http://127.0.0.1:5173) and enter the `DEMO_ACCESS_CODE` from your local `.env`. The access code is cleared after sign-in; the browser uses the `HttpOnly` reviewer cookie and never receives the agent credential.
+Sign in to the hosted demo or open [the local console](http://127.0.0.1:5173) with the `DEMO_ACCESS_CODE` from your local `.env`. After sign-in, the app clears the access code and uses an `HttpOnly` reviewer cookie.
 
 1. **Rollouts:** inspect Checkout `checkout-r42`, candidate `v42`, CI Passed, and the five-minute 5.2% versus 0.4% error comparison. **Run demo agent** returns four ordered outcomes, including Billing Denied, and creates a pending request while Checkout remains rolling at 10%.
 2. **Approvals:** **Review pause request** opens the exact request and saved evidence. **Approve pause** shows **Approved · waiting for agent**, with the rollout still rolling at 10%. **Deny** records a rejection instead.

@@ -1,6 +1,6 @@
 # Build plan
 
-**Status: approved.** The implementation and browser walkthrough have passed locally. The GitHub source is public, and the hosted verification is pending.
+**Status: deployed.** The browser walkthrough passed locally and on the [Vercel demo](https://agent-safe-rollout-console.vercel.app) with MongoDB Atlas. The GitHub source is public.
 
 Use this chat to record scope decisions, coordinate milestones, and surface blockers. After review, the coordinator can delegate independent work, check the combined changes, and report what passed before moving on. Use one writer per file and keep each milestone small enough to review on its own.
 

@@ -10,12 +10,12 @@ An operations console for a simulated rollout. A scripted agent can inspect Chec
 
 ## Main flow
 
-1. Open the hosted URL and enter the demo access code. The server creates a workspace for this reviewer session, seeds it, and opens Checkout. A reload resumes that workspace.
+1. Open the hosted URL. The landing shows how the agent, reviewer, and rollout fit together. Select **Start guided demo** and enter the access code. The server creates a workspace for this reviewer session, seeds it, and opens Checkout. A reload resumes that workspace.
 2. Click **Run demo agent**. The server-run agent gets denied on Billing, reads Checkout, attaches its observation, and requests a pause for `checkout-r42`. The request is **Pending**, Audit Log records **Requested**, and Checkout stays **Rolling out · 10%**.
-3. From Checkout, **Review pause request** opens that exact request in Approvals. The reviewer sees the agent, target, observation, and preview from **Rolling out · 10%** to **Paused · 10%** together.
+3. From Checkout, **Review pause request** opens the exact request. The reviewer sees the target, the observed errors, and the preview from **Rolling out · 10%** to **Paused · 10%**. Agent and request IDs are available in **Request details**.
 4. The reviewer selects **Approve pause**. On server confirmation, the same request shows **Approved · waiting for agent** and Checkout stays **Rolling out · 10%**.
 5. Click **Run agent apply**. The same agent calls Apply with the rollout and request IDs. The selected request updates in place to **Applied** and **Paused · 10%** after server confirmation. Audit Log shows the separate Requested, Approved, and Applied timestamps.
-6. Click **Retry agent apply**. The server returns **409 Already applied**, logs the duplicate outcome, and leaves Checkout paused at 10%.
+6. Click **Retry agent apply**. The server returns **409 Already applied**, logs the duplicate outcome, and leaves Checkout paused at 10%. Choose **View audit log** to inspect the recorded events.
 7. **Reset demo** opens a fresh seeded workspace for this session. Other reviewers keep their own runs.
 
 ## Other outcomes

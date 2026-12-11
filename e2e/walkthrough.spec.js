@@ -8,8 +8,13 @@ test.beforeAll(() => {
   if (!accessCode?.trim()) throw new Error('Set DEMO_ACCESS_CODE before running the browser walkthrough.')
 })
 
-async function signIn(page) {
+async function signIn(page, landingScreenshot) {
   await page.goto('/')
+  const start = page.getByRole('button', { name: 'Start guided demo', exact: true })
+  await expect(start).toBeInViewport()
+  await expect(page.getByLabel(/access code/i)).toBeHidden()
+  if (landingScreenshot) await page.screenshot({ path: landingScreenshot, fullPage: true })
+  await start.click()
   await page.getByLabel(/access code/i).fill(accessCode)
   await page.getByRole('button', { name: /^Sign in$/i }).click()
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
@@ -25,7 +30,12 @@ function checkout(saved) {
   return saved.rollouts.find((rollout) => rollout.id === 'checkout-r42')
 }
 
+function requestDetails(page) {
+  return page.getByRole('region', { name: 'Pause request details' }).locator('summary').filter({ hasText: /^Request details$/ })
+}
+
 async function runAndReview(page) {
+  await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Run demo agent', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review pause request', exact: true })).toBeVisible()
   await expect(page.getByRole('list', { name: 'Demo agent outcomes' }).getByRole('listitem')
@@ -36,6 +46,8 @@ async function runAndReview(page) {
   expect(saved.auditEvents.some((event) => event.target.service === 'Billing' && event.outcome === 'Denied')).toBe(true)
   await page.getByRole('button', { name: 'Review pause request', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run demo agent', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toHaveCount(0)
   return saved.pauseRequests[0]
 }
 
@@ -64,14 +76,14 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1280, height: 720 })
-  await signIn(page)
+  await signIn(page, test.info().outputPath('landing.png'))
   await expect(page.getByRole('region', { name: 'Error rate evidence' }).getByText('v42', { exact: true })).toBeVisible()
   await expect(page.getByText('5.2%', { exact: true })).toBeVisible()
   await expect(page.getByText('0.4%', { exact: true })).toBeVisible()
   const rolloutDetails = page.getByRole('region', { name: 'Checkout rollout' })
   await expect(rolloutDetails.getByText('Rolling out', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('10% traffic', { exact: true })).toBeVisible()
-  await expect(rolloutDetails.getByText('CI Passed', { exact: true })).toBeVisible()
+  await expect(rolloutDetails.getByText('CI Passed', { exact: true }).filter({ visible: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Run demo agent', exact: true })).toBeInViewport()
   await expect(page.getByText('5.2%', { exact: true })).toBeInViewport()
   await expect(page.getByText('0.4%', { exact: true })).toBeInViewport()
@@ -80,7 +92,12 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
   await page.screenshot({ path: test.info().outputPath('rollouts.png'), fullPage: true })
 
   const selected = await runAndReview(page)
-  await expect(page.getByText(selected.id, { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve pause', exact: true })).toBeInViewport()
+  const requestId = page.getByText(selected.id, { exact: true })
+  await expect(requestId).toBeHidden()
+  await requestDetails(page).click()
+  await expect(requestId).toBeVisible()
+  await requestDetails(page).click()
   await page.getByRole('button', { name: 'Approve pause', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Run agent apply', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Pause request details' })
@@ -94,6 +111,8 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
 
   await page.getByRole('button', { name: 'Run agent apply', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Retry agent apply', exact: true })).toBeVisible()
+  const viewAudit = page.getByRole('button', { name: 'View audit log', exact: true })
+  await expect(viewAudit).toHaveCount(0)
   const applied = await workspace(page)
   expect(checkout(applied)).toEqual({ ...checkout(seeded), state: 'paused', revision: 2 })
   expect(applied.pauseRequests[0].status).toBe('applied')
@@ -105,11 +124,12 @@ test('reviewer completes the persisted request, approval, apply, and duplicate w
     response.url().endsWith('/api/reviewer/demo/apply') && response.request().method() === 'POST')
   await page.getByRole('button', { name: 'Retry agent apply', exact: true }).click()
   expect((await duplicateResponse).status()).toBe(409)
-  await expect(page.getByText(/Already applied/i).first()).toBeVisible()
-  await page.getByRole('link', { name: 'Audit Log', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText(/Already applied/i)
+  await expect(page.getByRole('button', { name: 'Retry agent apply', exact: true })).toHaveCount(0)
+  await viewAudit.click()
   const audit = page.getByRole('list', { name: 'Audit events' })
   await expect(audit).toBeVisible()
-  for (const outcome of ['Requested', 'Approved', 'Applied', 'Already applied']) {
+  for (const outcome of ['Requested', 'Approved', 'Applied', 'Already applied', 'Denied']) {
     const rows = audit.getByRole('listitem').filter({ has: page.getByText(outcome, { exact: true }) })
     await expect(rows).toHaveCount(1)
     await expect(rows.getByText(outcome, { exact: true }).first()).toBeVisible()
@@ -153,6 +173,8 @@ test('two reviewers stay isolated and reset preserves the abandoned workspace', 
     const secondBefore = await workspace(second)
     expect(firstBefore._id).not.toBe(secondBefore._id)
     expect(selected.id).not.toBe(secondSelected.id)
+    await requestDetails(second).click()
+    await expect(second.getByText(secondSelected.id, { exact: true })).toBeVisible()
     await expect(second.getByText(selected.id, { exact: true })).toHaveCount(0)
     const storedBefore = await mongo.db().collection('workspaces').findOne({ _id: firstBefore._id })
 
@@ -177,7 +199,7 @@ test('two reviewers stay isolated and reset preserves the abandoned workspace', 
 
     await second.getByRole('button', { name: 'Deny', exact: true }).click()
     await expect(second.getByRole('region', { name: 'Pause request details' })
-      .getByText('Rejected', { exact: true })).toBeVisible()
+      .getByText('Rejected', { exact: true }).filter({ visible: true })).toBeVisible()
     await expect(second.getByRole('button', { name: 'Run agent apply', exact: true })).toHaveCount(0)
     const rejected = await workspace(second)
     expect(rejected.pauseRequests.find((request) => request.id === secondSelected.id).status).toBe('rejected')
@@ -196,8 +218,16 @@ test('390px keyboard review keeps controls focused and the evidence readable', a
     const page = await context.newPage()
     await page.goto('/')
     await expectNoHorizontalOverflow(page)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+    const start = page.getByRole('button', { name: 'Start guided demo', exact: true })
+    await expect(start).toBeInViewport()
+    await page.screenshot({ path: test.info().outputPath('mobile-landing.png'), fullPage: true })
+    await tabTo(page, start)
+    await expectFocusIndicator(start)
+    await page.keyboard.press('Enter')
     const accessInput = page.getByLabel(/access code/i)
-    await accessInput.focus()
+    await expect(accessInput).toBeFocused()
+    await expectNoHorizontalOverflow(page)
     await page.keyboard.type(accessCode)
     const signInButton = page.getByRole('button', { name: /^Sign in$/i })
     await tabTo(page, signInButton)
@@ -217,6 +247,7 @@ test('390px keyboard review keeps controls focused and the evidence readable', a
     await tabTo(page, review)
     await expectFocusIndicator(review)
     await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Review the pause', exact: true })).toBeFocused()
     const approve = page.getByRole('button', { name: 'Approve pause', exact: true })
     await expect(approve).toBeVisible()
     await tabTo(page, approve)
@@ -237,6 +268,7 @@ test('a failed workspace refresh preserves the selected request and recovers wit
   await signIn(page)
   const selected = await runAndReview(page)
   const before = await workspace(page)
+  await requestDetails(page).click()
   let failReads = true
   await page.route('**/api/reviewer/workspace', async (route) => {
     if (failReads && route.request().method() === 'GET') return route.abort('failed')

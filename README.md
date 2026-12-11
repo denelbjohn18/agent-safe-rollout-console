@@ -37,7 +37,7 @@ For the Vercel host and Atlas connection, see [deployment setup](DEPLOYMENT.md).
 
 ## Browser walkthrough
 
-Sign in to the hosted demo or open [the local console](http://127.0.0.1:5173) with the `DEMO_ACCESS_CODE` from your local `.env`. After sign-in, the app clears the access code and uses an `HttpOnly` reviewer cookie.
+Select **Start guided demo** to reveal the sign-in form. Use the reviewer code provided with the hosted demo, or use `DEMO_ACCESS_CODE` from your `.env` for the [local console](http://127.0.0.1:5173). The app clears the access code after sign-in and uses an `HttpOnly` reviewer cookie.
 
 1. **Rollouts:** inspect Checkout `checkout-r42`, candidate `v42`, CI Passed, and the five-minute 5.2% versus 0.4% error comparison. **Run demo agent** returns four ordered outcomes, including Billing Denied, and creates a pending request while Checkout remains rolling at 10%.
 2. **Approvals:** **Review pause request** opens the exact request and saved evidence. **Approve pause** shows **Approved · waiting for agent**, with the rollout still rolling at 10%. **Deny** records a rejection instead.

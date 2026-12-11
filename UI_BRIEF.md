@@ -1,6 +1,6 @@
 # UI brief
 
-Design for an on-call engineer checking a rollout on a laptop in a dim room. The first screen identifies the affected release, shows the evidence, and confirms whether the pause took effect.
+Design for a reviewer opening the hosted demo for the first time. The landing explains the decision in plain language. The demo presents one primary action per stage and shows the rollout status alongside the decision that changed it.
 
 ## References
 
@@ -10,26 +10,25 @@ Design for an on-call engineer checking a rollout on a laptop in a dim room. The
 
 ## Visual direction
 
-- Use a restrained dark palette. Start with a warm graphite canvas `oklch(17% 0.009 75)`, raised surfaces `oklch(22% 0.012 75)`, and warm white text `oklch(95% 0.008 82)`. Use pale iris `oklch(80% 0.10 285)` for the primary action and focus indicator. Reserve amber, sage, and coral for meaningful status. Pair each color with a label.
-- Use Inter with a system sans fallback, 26 px page titles and 14 px body text. Use a system mono face for rollout IDs and tabular numerals for percentages and times. Group related values with 8–12 px spacing and give sections 24–32 px of breathing room. Use thin dividers and small corner radii.
-- Keep Rollouts, Approvals, and Audit Log in a consistent top bar. On desktop, use a slim list beside the selected detail. On narrow screens, stack the list, evidence, change preview, and actions in reading order.
+- Use colors sampled from the Steel references. The landing canvas is `#0f0f0f`, the demo canvas is `#11110f`, and panel surfaces are `#191917` and `#222220`. Use `#eeeeec` for headings and `#343432` for grid dividers. Use yellow `#f0da49` for the primary action and keyboard focus. The landing uses cyan `#63c5ea` for the error-rate icon.
+- Use self-hosted Geist for display and body text, with Geist Mono for rollout IDs and timestamps. Use fine grid lines and compact metadata to align related values. [Steel typography reference](https://www.a1.gallery/website/steel)
+- Keep the demo in a single centered column below four labeled steps. Pair values such as candidate and stable error rates in grid cells. Keep secondary rollout data and technical request details in expandable sections.
 
 ## Hosted entry
 
-- Use a single sign-in screen for the demo access code. Open the seeded Checkout rollout immediately after sign-in. Put **Reset demo** in the top bar as a quiet secondary action and explain that it starts this session’s run over before confirming.
+- Explain how the agent requests, the reviewer decides, and the agent applies the pause. **Start guided demo** reveals the access-code form and focuses it. Open the seeded Checkout rollout after sign-in. Place **Reset demo** in the top bar and confirm that it creates a new workspace for the current session.
 
 ## Rollouts
 
-- After reviewer sign-in, open `checkout-r42`. Place **Checkout**, **Rolling out**, and **10% traffic** together above Candidate `v42` and **CI Passed**. Billing stays in the same service list for the reviewer.
+- After reviewer sign-in, open `checkout-r42`. Place **Checkout**, **Rolling out**, and **10% traffic** above Candidate `v42` and **CI Passed**. Billing is available under **Inspect Billing rollout**.
 - Show **Candidate 5.2%** beside **Stable 0.4%** in one comparison with the seeded five-minute window. Keep the CI verdict separate from the observed error rates.
-- Show **Run demo agent** on the initial Checkout view. Show the outcomes in order as they come back and leave the denied Billing check visible beside the successful Checkout steps.
-- Put a short latest-request summary beside the evidence and link **Review pause request** directly to that request in Approvals.
+- Show **Run demo agent** on the initial Checkout view. After it finishes, replace the error comparison with the four agent outcomes and put **Review pause request** in the same action area.
 
 ## Approvals
 
-- Open the selected request in place. Keep its agent, exact rollout ID, attached evidence, and **Rolling out at 10% → Paused at 10%** preview visible with the actions. Use **Approve pause** as the single primary action and **Deny** as a secondary button.
+- Open the selected request with the rollout ID, error evidence, and **Rolling out at 10% → Paused at 10%** preview. Use **Approve pause** as the primary action and **Deny** as a quieter button. Put the agent ID and request metadata under **Request details**.
 - Show **Saving…** and prevent repeat submissions while Express handles the decision. After it confirms, keep the same request open and show **Approved · waiting for agent** beside **Rolling out · 10%**. Show **Applied** and **Paused · 10%** after the server confirms application.
-- After approval, make **Run agent apply** the next primary action. Once applied, offer **View audit log** and a secondary **Retry agent apply** button for demonstrating the refusal. Use the request’s current state to choose which action to show.
+- After approval, make **Run agent apply** the next action. Then guide the reviewer through **Retry agent apply** and **View audit log**. The step indicator also provides direct access to the log.
 - Show failures beside the action. After a connection error, refresh the decision and offer **Retry** if the request is still pending. If the rollout changed, offer **View current rollout**. Preserve the selected request and last confirmed evidence.
 
 ## Audit Log
@@ -40,5 +39,5 @@ Design for an on-call engineer checking a rollout on a laptop in a dim room. The
 ## Interaction and acceptance checks
 
 - Refresh server data after a reviewer decision and periodically while the console is visible. Keep a manual **Refresh** and a **Last updated** time. Background updates preserve the selected request, scroll, and keyboard focus. If refresh fails, keep the last confirmed data visible with a stale-data message.
-- Show a skeleton that matches the layout on first load and **No pending requests** when the queue is empty. Keep the screen steady during later refreshes. Use short 120–160 ms transitions for selection and feedback, and honor `prefers-reduced-motion`.
+- Keep the landing visible while checking for a session and show an inline reconnect action if the check fails. Keep the screen steady during later refreshes. Use 150 ms transitions for controls and honor `prefers-reduced-motion`.
 - Verify the review flow with a keyboard and visible focus. If the focused action disappears after a decision, focus the inline result and announce the change once. At 390 px, read the evidence, preview, and controls without horizontal scrolling. Check normal text against the 4.5:1 contrast target. [W3C contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)

@@ -17,6 +17,9 @@ async function signIn(page, landingScreenshot) {
   await expect(accessInput).toBeHidden()
   if (landingScreenshot) {
     await expectLaptopStage(page, start, page.getByRole('figure'))
+    const landing = page.locator('.landing')
+    await expectViewportEdges(landing)
+    await expect.poll(() => viewportBottomGap(landing)).toBeLessThanOrEqual(1)
     await page.screenshot({ path: landingScreenshot, fullPage: true })
   }
   await start.click()
@@ -48,7 +51,11 @@ async function runAndReview(page, { verifyLaptopFit = false } = {}) {
   await expect(review).toBeVisible()
   await expect(outcomes.getByRole('listitem')
     .filter({ hasText: 'Billing' }).getByText('Denied', { exact: true })).toBeVisible()
-  if (verifyLaptopFit) await expectLaptopStage(page, outcomes, review)
+  if (verifyLaptopFit) {
+    await expectLaptopGuideFrame(page, outcomes, review)
+    await expect.poll(() => viewportBottomGap(page.locator('main .work-panel'))).toBeLessThanOrEqual(60)
+    await page.screenshot({ path: test.info().outputPath('agent-run.png') })
+  }
   const saved = await workspace(page)
   expect(saved.pauseRequests).toHaveLength(1)
   expect(saved.pauseRequests[0].status).toBe('pending')
@@ -87,6 +94,25 @@ async function expectLaptopStage(page, ...elements) {
   for (const element of elements) await expect(element).toBeInViewport({ ratio: 1 })
 }
 
+function viewportBottomGap(locator) {
+  return locator.evaluate((element) => window.innerHeight - element.getBoundingClientRect().bottom)
+}
+
+async function expectViewportEdges(locator) {
+  await expect.poll(() => locator.evaluate((element) => {
+    const { left, right } = element.getBoundingClientRect()
+    return Math.max(Math.abs(left), Math.abs(window.innerWidth - right))
+  })).toBeLessThanOrEqual(1)
+}
+
+async function expectLaptopGuideFrame(page, ...elements) {
+  await expectLaptopStage(page, ...elements)
+  await expectViewportEdges(page.locator('.guide-nav'))
+  await expectViewportEdges(page.locator('main .work-panel'))
+  await expect.poll(async () => Math.abs(await viewportBottomGap(page.locator('.guide-footer')))).toBeLessThanOrEqual(1)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1)
+}
+
 test('reviewer completes the persisted walkthrough at 1280×600', async ({ page }) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -100,7 +126,7 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   await expect(rolloutDetails.getByText('Rolling out', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('10% traffic', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('CI Passed', { exact: true }).filter({ visible: true })).toBeVisible()
-  await expectLaptopStage(page, evidence, page.getByRole('button', { name: 'Run demo agent', exact: true }))
+  await expectLaptopGuideFrame(page, evidence, page.getByRole('button', { name: 'Run demo agent', exact: true }))
   const seeded = await workspace(page)
   expect(checkout(seeded)).toMatchObject({ state: 'rolling', trafficPercent: 10, revision: 1, ci: { verdict: 'passed' } })
   await page.screenshot({ path: test.info().outputPath('rollouts.png'), fullPage: true })
@@ -108,7 +134,7 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   const selected = await runAndReview(page, { verifyLaptopFit: true })
   const approve = page.getByRole('button', { name: 'Approve pause', exact: true })
   const preview = page.getByRole('region', { name: 'Change preview' })
-  await expectLaptopStage(page, evidence, preview, approve)
+  await expectLaptopGuideFrame(page, evidence, preview, approve)
   const requestId = page.getByText(selected.id, { exact: true })
   await expect(requestId).toBeHidden()
   await requestDetails(page).click()
@@ -117,7 +143,7 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   await page.evaluate(() => window.scrollTo(0, 0))
   await approve.click()
   const apply = page.getByRole('button', { name: 'Run agent apply', exact: true })
-  await expectLaptopStage(page, preview, apply)
+  await expectLaptopGuideFrame(page, preview, apply)
   await expect(page.getByRole('region', { name: 'Pause request details' })
     .getByText('Approved · waiting for agent', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Pause request details' })
@@ -129,7 +155,7 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
 
   await apply.click()
   const retry = page.getByRole('button', { name: 'Retry agent apply', exact: true })
-  await expectLaptopStage(page, preview, retry)
+  await expectLaptopGuideFrame(page, preview, retry)
   const viewAudit = page.getByRole('button', { name: 'View audit log', exact: true })
   await expect(viewAudit).toHaveCount(0)
   const applied = await workspace(page)
@@ -145,10 +171,10 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   expect((await duplicateResponse).status()).toBe(409)
   await expect(page.getByRole('status')).toContainText(/Already applied/i)
   await expect(retry).toHaveCount(0)
-  await expectLaptopStage(page, viewAudit)
+  await expectLaptopGuideFrame(page, viewAudit)
   await viewAudit.click()
   const audit = page.getByRole('list', { name: 'Audit events' })
-  await expectLaptopStage(page, audit.getByRole('listitem').last())
+  await expectLaptopGuideFrame(page, audit.getByRole('listitem').last())
   for (const outcome of ['Requested', 'Approved', 'Applied', 'Already applied', 'Denied']) {
     const rows = audit.getByRole('listitem').filter({ has: page.getByText(outcome, { exact: true }) })
     await expect(rows).toHaveCount(1)

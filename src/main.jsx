@@ -7,7 +7,7 @@ import '@fontsource/geist-mono/latin-400.css'
 import { reviewerApi } from './api.js'
 import './styles.css'
 import Landing from './Landing.jsx'
-import { ApprovalsView, AuditView, Brand, Feedback, GuideNav, RolloutsView, stamp } from './Walkthrough.jsx'
+import { ApprovalsView, AuditView, Brand, GuideNav, RolloutsView } from './Walkthrough.jsx'
 
 const tabs = ['rollouts', 'approvals', 'audit']
 
@@ -267,6 +267,7 @@ function App() {
     onSubmit={signIn} busy={busy} signInError={signInError} authMessage={authMessage} />
 
   const shownRequest = workspace.pauseRequests.find((item) => item.id === selectedRequestId) ?? workspace.pauseRequests.at(-1)
+  const footer = { updatedAt, refreshButton: !refreshError && refreshButton, notice: notice?.scope === 'reset' ? notice : null }
   return <div className="console-shell">
     <a className="skip-link" href="#walkthrough" onClick={(event) => { event.preventDefault(); focusStage() }}>Skip to demo</a>
     <header className="console-header">
@@ -288,16 +289,12 @@ function App() {
       {refreshError && <div className="notice connection-notice" data-tone="error" role="alert"><p>{refreshError}</p>{refreshButton}</div>}
       <main id="walkthrough" className="guide-content">
         {tab === 'rollouts' && <RolloutsView workspace={workspace} onReview={(id) => navigate('approvals', id)} onRun={runDemo}
-          disabled={disabled} busy={busy} results={demoResults} notice={notice?.scope === 'demo' ? notice : null} resultRef={resultRef} />}
+          disabled={disabled} busy={busy} results={demoResults} notice={notice?.scope === 'demo' ? notice : null} resultRef={resultRef} footer={footer} />}
         {tab === 'approvals' && <ApprovalsView workspace={workspace} selectedId={shownRequest?.id} onSelect={(id) => navigate('approvals', id)}
           onDecision={decide} onApply={apply} onAudit={() => navigate('audit')} onCurrentRollout={currentRollout}
-          disabled={disabled} busy={busy} notice={notice?.scope === 'request' ? notice : null} resultRef={resultRef} />}
-        {tab === 'audit' && <AuditView workspace={workspace} onCurrentRollout={currentRollout} />}
+          disabled={disabled} busy={busy} notice={notice?.scope === 'request' ? notice : null} resultRef={resultRef} footer={footer} />}
+        {tab === 'audit' && <AuditView workspace={workspace} onCurrentRollout={currentRollout} footer={footer} />}
       </main>
-      <footer className="guide-footer">
-        {notice?.scope === 'reset' && <Feedback notice={notice} />}
-        <div><span>Last updated <time dateTime={updatedAt?.toISOString()}>{stamp(updatedAt)}</time></span>{!refreshError && refreshButton}</div>
-      </footer>
     </div>
   </div>
 }

@@ -3,7 +3,7 @@ import React from 'react'
 const rolloutLabel = (state) => state === 'paused' ? 'Paused' : state === 'rolling' ? 'Rolling out' : state
 const requestLabels = { pending: 'Pending', approved: 'Approved · waiting for agent', applied: 'Applied', rejected: 'Rejected' }
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-export const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : '—'
+const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : '—'
 
 export function Brand() {
   return <div className="console-brand">
@@ -25,6 +25,14 @@ function StageHeading({ title, description }) {
     <h1 data-stage-heading tabIndex={-1}>{title}</h1>
     {description && <p>{description}</p>}
   </header>
+}
+
+function GuideFooter({ updatedAt, refreshButton, notice, children }) {
+  return <footer className="guide-footer">
+    {notice && <Feedback notice={notice} />}
+    {children}
+    <div className="guide-sync"><span>Last updated <time dateTime={updatedAt?.toISOString()}>{stamp(updatedAt)}</time></span>{refreshButton}</div>
+  </footer>
 }
 
 function Status({ children, tone }) {
@@ -105,7 +113,7 @@ function AgentOutcomes({ results, history }) {
   </ol>
 }
 
-export function RolloutsView({ workspace, onReview, onRun, disabled, busy, results, notice, resultRef }) {
+export function RolloutsView({ workspace, onReview, onRun, disabled, busy, results, notice, resultRef, footer }) {
   const checkout = workspace.rollouts.find((item) => item.service === 'Checkout')
   const billing = workspace.rollouts.find((item) => item.service === 'Billing')
   const latest = workspace.pauseRequests.filter((item) => item.rolloutId === checkout.id).at(-1)
@@ -138,19 +146,21 @@ export function RolloutsView({ workspace, onReview, onRun, disabled, busy, resul
           : <button className="btn btn-primary" disabled={disabled || checkout.state !== 'rolling'} onClick={onRun}>{busy === 'demo' ? 'Running agent…' : 'Run demo agent'} <span aria-hidden="true">→</span></button>}
       </div>
     </div>
-    {billing && <details className="extra-details">
-      <summary>Inspect Billing rollout</summary>
-      <p>Billing is visible to the reviewer and outside the agent’s scope.</p>
-      <dl className="details-grid">
-        <div><dt>Rollout</dt><dd className="mono">{billing.id}</dd></div>
-        <div><dt>Current state</dt><dd>{rolloutLabel(billing.state)} · {billing.trafficPercent}% traffic</dd></div>
-        <div><dt>Candidate</dt><dd className="mono">{billing.candidateVersion}</dd></div>
-        <div><dt>Stable</dt><dd className="mono">{billing.stableVersion}</dd></div>
-        <div><dt>Build check</dt><dd>CI {billing.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</dd></div>
-        <div><dt>CI checked</dt><dd><time dateTime={billing.ci.checkedAt}>{stamp(billing.ci.checkedAt)}</time></dd></div>
-      </dl>
-      <Evidence evidence={billing} />
-    </details>}
+    <GuideFooter {...footer}>
+      {billing && <details className="extra-details">
+        <summary>Inspect Billing rollout</summary>
+        <p>Billing is visible to the reviewer and outside the agent’s scope.</p>
+        <dl className="details-grid">
+          <div><dt>Rollout</dt><dd className="mono">{billing.id}</dd></div>
+          <div><dt>Current state</dt><dd>{rolloutLabel(billing.state)} · {billing.trafficPercent}% traffic</dd></div>
+          <div><dt>Candidate</dt><dd className="mono">{billing.candidateVersion}</dd></div>
+          <div><dt>Stable</dt><dd className="mono">{billing.stableVersion}</dd></div>
+          <div><dt>Build check</dt><dd>CI {billing.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</dd></div>
+          <div><dt>CI checked</dt><dd><time dateTime={billing.ci.checkedAt}>{stamp(billing.ci.checkedAt)}</time></dd></div>
+        </dl>
+        <Evidence evidence={billing} />
+      </details>}
+    </GuideFooter>
   </section>
 }
 
@@ -176,8 +186,8 @@ function RequestDetails({ selected, observation, requests, onSelect }) {
       {selected.decidedAt && <div><dt>Decision time</dt><dd><time dateTime={selected.decidedAt}>{stamp(selected.decidedAt)}</time></dd></div>}
       {selected.appliedAt && <div><dt>Applied at</dt><dd><time dateTime={selected.appliedAt}>{stamp(selected.appliedAt)}</time></dd></div>}
     </dl>
-    {observation && selected.status !== 'pending' && <><Evidence evidence={observation.evidence} /><p>{observation.note}</p></>}
-    {!observation && <p>Attached evidence is unavailable.</p>}
+    {observation && selected.status !== 'pending' && <Evidence evidence={observation.evidence} />}
+    <p>{observation ? observation.note : 'Attached evidence is unavailable.'}</p>
     {requests.length > 1 && <ul className="request-list" aria-label="Other pause requests">
       {requests.filter((item) => item.id !== selected.id).map((request) => <li key={request.id}>
         <button className="btn btn-secondary" onClick={() => onSelect(request.id)}>{requestLabels[request.status]} <time dateTime={request.createdAt}>{stamp(request.createdAt)}</time></button>
@@ -193,13 +203,14 @@ const requestCopy = {
   rejected: ['Pause rejected', 'The reviewer denied this request. Checkout continues rolling at its current traffic share.'],
 }
 
-export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onApply, onAudit, onCurrentRollout, disabled, busy, notice, resultRef }) {
+export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onApply, onAudit, onCurrentRollout, disabled, busy, notice, resultRef, footer }) {
   const requests = [...workspace.pauseRequests].reverse()
   const selected = requests.find((item) => item.id === selectedId) ?? requests[0]
   const rollout = selected && workspace.rollouts.find((item) => item.id === selected.rolloutId)
   if (!rollout) return <section className="guide-stage">
     <StageHeading title="No pause requests yet" description="Run the demo agent on Checkout to gather evidence and request a pause." />
     <button className="btn btn-primary" onClick={onCurrentRollout}>View Checkout rollout <span aria-hidden="true">→</span></button>
+    <GuideFooter {...footer} />
   </section>
 
   const observation = workspace.observations.find((item) => item.id === selected.observationId)
@@ -225,7 +236,7 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
       </div>
       <div className="panel-body">
         {pending && (observation
-          ? <><Evidence evidence={observation.evidence} /><p className="agent-note">{observation.note}</p></>
+          ? <Evidence evidence={observation.evidence} />
           : <p className="notice" data-tone="error">Attached evidence is unavailable. Refresh before deciding.</p>)}
         {status !== 'rejected' && <ChangePreview traffic={observation?.evidence.trafficPercent ?? rollout.trafficPercent} applied={applied} />}
       </div>
@@ -237,7 +248,9 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
         <button className="btn btn-primary" onClick={nextAction.run} disabled={nextAction.disabled}>{nextAction.label} <span aria-hidden="true">→</span></button>
       </div>
     </div>
-    <RequestDetails selected={selected} observation={observation} requests={requests} onSelect={onSelect} />
+    <GuideFooter {...footer}>
+      <RequestDetails selected={selected} observation={observation} requests={requests} onSelect={onSelect} />
+    </GuideFooter>
   </section>
 }
 
@@ -253,7 +266,7 @@ function eventTitle(event) {
   return `${event.actor.startsWith('reviewer-') ? 'Reviewer action' : 'Agent action'} denied for ${service}`
 }
 
-export function AuditView({ workspace, onCurrentRollout }) {
+export function AuditView({ workspace, onCurrentRollout, footer }) {
   return <section className="guide-stage" aria-label="Audit log">
     <StageHeading title="Audit Log" description="Review who requested, approved, and applied the pause. Newest events appear first." />
     {workspace.auditEvents.length === 0
@@ -273,5 +286,6 @@ export function AuditView({ workspace, onCurrentRollout }) {
           </details>
         </li>)}
       </ol>}
+    <GuideFooter {...footer} />
   </section>
 }

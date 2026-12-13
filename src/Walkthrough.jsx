@@ -189,17 +189,25 @@ const checkoutRequestCopy = {
   applied: ['Checkout is paused. Open the request to see what changed.', 'View pause details'],
 }
 
+function requestActions(auditEvents, request) {
+  const requested = auditEvents.find((event) => event.requestId === request.id
+    && event.actor === request.agentId && event.tool === 'request_pause' && event.outcome === 'Requested')
+  if (!requested) return []
+  if (!requested.runId) return [requested]
+  return auditEvents.filter((event) => event.runId === requested.runId)
+}
+
 export function RolloutsView({ workspace, sample, onSampleChange, onReview, onRun, disabled, busy, results, notice, resultRef, footer }) {
   const checkout = workspace.rollouts.find((item) => item.service === 'Checkout')
   const billing = workspace.rollouts.find((item) => item.service === 'Billing')
   const requests = workspace.pauseRequests.filter((item) => item.rolloutId === checkout.id)
   const runRequestId = results.at(-1)?.body.pauseRequest?.id
   const reviewRequest = requests.find((item) => item.id === runRequestId && isReviewable(item, checkout)) ?? requests.at(-1)
-  const history = workspace.auditEvents.filter((event) => event.actor === 'demo-agent'
-    && ['get_rollout', 'add_observation', 'request_pause'].includes(event.tool)).slice(-4)
   const observation = workspace.observations.findLast((item) => item.rolloutId === checkout.id && item.evidence.simulated)
   const running = busy === 'demo'
   const canReview = !running && isReviewable(reviewRequest, checkout)
+  const reviewResults = canReview && reviewRequest.id === runRequestId ? results : []
+  const history = canReview && !reviewResults.length ? requestActions(workspace.auditEvents, reviewRequest) : []
   const canChooseTraffic = !canReview && checkout.state === 'rolling'
   const trafficPercent = canChooseTraffic ? sample.trafficPercent ?? checkout.trafficPercent : checkout.trafficPercent
   const savedResultRef = observation && !canReview && notice?.tone === 'success' ? resultRef : null
@@ -220,7 +228,9 @@ export function RolloutsView({ workspace, sample, onSampleChange, onReview, onRu
       </div>
       {canReview ? <div className="panel-body">
         <div className="grid-caption"><h2>What the agent did</h2><span>Access is limited to Checkout</span></div>
-        <AgentOutcomes results={reviewRequest.id === runRequestId ? results : []} history={history} />
+        {reviewResults.length || history.length
+          ? <AgentOutcomes results={reviewResults} history={history} />
+          : <p>Action details are unavailable for this run.</p>}
       </div> : <div className="panel-body">
         <CheckoutSimulator rollout={checkout} sample={sample} onChange={onSampleChange} disabled={Boolean(busy)}
           trafficPercent={trafficPercent} trafficDisabled={disabled} />

@@ -6,7 +6,7 @@ export default function Landing({ hasSession, onContinue, onStart, onHome, check
   return <div className="landing">
     <header className="landing-header">
       <Brand className="landing-brand" onHome={onHome} />
-      <a className="landing-source" href="https://github.com/denelbjohn18/agent-safe-rollout-console">
+      <a className="landing-source" href="https://github.com/denelbjohn18/agent-safe-rollout-console" target="_blank" rel="noopener noreferrer">
         GitHub <span aria-hidden="true">↗</span>
       </a>
     </header>

@@ -54,7 +54,8 @@ for storage. Docker Compose runs MongoDB locally.
   revision to request a pause. A reviewer grants five minutes to apply that exact
   action. One conditional MongoDB update consumes the grant, pauses the
   rollout, and appends the history event. Expired, outdated, or already-used
-  approvals cannot change the rollout. CI is owned by the fixture.
+  approvals cannot change the rollout. CI is owned by the fixture. The Checkout
+  summary shows the actions from the run that created the selected request.
 
 The approval step draws on `CodeZero's Planned mode
 <https://www.frigga.cloud/docs/code0/execution-modes>`_. The evidence view takes
@@ -112,10 +113,10 @@ Chromium tests with the dev server running and ``APP_ORIGIN`` pointing to it.
 The HTTP tests cover access, validation, and error responses. MongoDB tests
 use temporary databases to check persisted evidence, revision and expiry
 checks, and simultaneous apply attempts. The browser tests exercise the
-reviewer flow, session isolation, mobile keyboard navigation, reduced motion,
-and recovery from a failed refresh. The release passed 40 unit and HTTP
-tests, 38 MongoDB cases, seven Chromium tests, the Vite build, and the
-production-mode smoke check.
+reviewer flow, session isolation, concurrent tabs, mobile keyboard navigation,
+reduced motion, and recovery from a failed refresh. The release passed 41
+unit and HTTP tests, 38 MongoDB cases, eight Chromium tests, the Vite build,
+and the production-mode smoke check.
 
 How I used Code0
 ----------------

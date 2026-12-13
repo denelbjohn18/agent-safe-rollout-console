@@ -252,9 +252,10 @@ export function installReviewerRoutes(app, database, {
     if (!legacy && !isCheckoutSample(input)) return invalid(response)
     try {
       const actor = agentActor(response.locals.reviewerSession.workspaceId)
+      const runId = randomUUID()
       const results = []
-      const run = async (input, expectedStatus, options) => {
-        const result = await executeAgentTool(database, actor, input, options)
+      const run = async (input, expectedStatus, simulation) => {
+        const result = await executeAgentTool(database, actor, input, { runId, simulation })
         results.push(result)
         return result.status === expectedStatus
       }
@@ -268,7 +269,7 @@ export function installReviewerRoutes(app, database, {
       const evaluation = legacy ? null : evaluateCheckoutSample(input)
       const simulation = evaluation ? { ...input, recommendation: evaluation.recommendation } : null
       const note = evaluation?.reason ?? 'Candidate errors are elevated in the five-minute sample.'
-      if (!await run({ tool: 'add_observation', ...target, note }, 200, { simulation })) {
+      if (!await run({ tool: 'add_observation', ...target, note }, 200, simulation)) {
         return response.status(results.at(-1).status).json({ results })
       }
       if (!evaluation || evaluation.recommendation === 'recommend_pause') {

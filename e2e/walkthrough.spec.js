@@ -487,6 +487,44 @@ test('the agent saves samples without requesting a pause when the demo rules are
   expect(await workspace(page)).toEqual(persisted)
 })
 
+test('reloading shows only the selected pause request actions after another tab evaluates Checkout', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await startDemo(page)
+  const selected = await runAndReview(page)
+  const secondTab = await page.context().newPage()
+  try {
+    await secondTab.goto('/')
+    await expect(continueDemo(secondTab)).toBeVisible()
+    const newerRun = await secondTab.request.post(new URL('/api/reviewer/demo/run', origin).href, {
+      headers: { origin },
+      data: { candidateErrorRate: 0.4, requestCount: 1000, trafficPercent: 10 },
+    })
+    expect(newerRun.ok()).toBe(true)
+    const saved = await workspace(page)
+    expect(saved.pauseRequests).toHaveLength(1)
+    expect(saved.auditEvents).toHaveLength(7)
+    const requested = saved.auditEvents.find((event) => event.requestId === selected.id)
+    expect(requested.runId).toEqual(expect.any(String))
+    expect(saved.auditEvents.filter((event) => event.runId === requested.runId).map((event) => event.outcome))
+      .toEqual(['Denied', 'Allowed', 'Observed', 'Requested'])
+    expect(saved.auditEvents.at(-1).runId).not.toBe(requested.runId)
+
+    await page.getByRole('link', { name: 'Checkout', exact: true }).click()
+    await page.reload()
+    const actions = page.getByRole('list', { name: 'Agent actions' }).getByRole('listitem')
+    await expect(actions).toHaveText([
+      /Check access to Billing.*Blocked/,
+      /Read the Checkout update.*Allowed/,
+      /Save the error sample.*Saved/,
+      /Ask to pause the update.*Requested/,
+    ])
+    await page.getByRole('button', { name: 'Review pause request', exact: true }).click()
+    await expect(page).toHaveURL(new URL(`/#approvals/${selected.id}`, origin).href)
+  } finally {
+    await secondTab.close()
+  }
+})
+
 test('home resumes the displayed approval and clears it when the session ends', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await startDemo(page)

@@ -33,7 +33,7 @@ export function agentActor(workspaceId) {
   }
 }
 
-export async function executeAgentTool(database, actor, input, { simulation } = {}) {
+export async function executeAgentTool(database, actor, input, { simulation, runId } = {}) {
   if (!validInput(input)) return { status: 400, body: { error: 'Invalid input' } }
 
   const { tool, service, rolloutId } = input
@@ -45,6 +45,7 @@ export async function executeAgentTool(database, actor, input, { simulation } = 
       return {
         requestId, time, actor: actor.id, tool,
         target: { service, rolloutId }, outcome, reason,
+        ...(runId ? { runId } : {}),
       }
     }
 

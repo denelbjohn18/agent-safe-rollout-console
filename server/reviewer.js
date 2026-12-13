@@ -1,5 +1,6 @@
 import express from 'express'
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { evaluateCheckoutSample, isCheckoutSample } from '../shared/checkout-simulation.js'
 import { createWorkspace } from './fixtures.js'
 import { agentActor, executeAgentTool } from './agent-tools.js'
 
@@ -209,9 +210,10 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
       }
       if (!identifier(saved.agentId) || !identifier(saved.rolloutId)) throw new Error('Invalid saved request')
       const decidedAt = new Date()
+      const traffic = saved.trafficPercent === undefined ? {} : { trafficPercent: saved.trafficPercent }
       const match = {
         id: requestId, status: 'pending', agentId: saved.agentId,
-        rolloutId: saved.rolloutId, rolloutRevision: input.rolloutRevision,
+        rolloutId: saved.rolloutId, rolloutRevision: input.rolloutRevision, ...traffic,
       }
       const filter = {
         _id: session.workspaceId, expiresAt: { $gt: decidedAt }, pauseRequests: { $elemMatch: match },
@@ -222,7 +224,7 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
       }
       if (approved) {
         filter.rollouts = { $elemMatch: {
-          id: saved.rolloutId, service: 'Checkout', revision: input.rolloutRevision, state: 'rolling',
+          id: saved.rolloutId, service: 'Checkout', revision: input.rolloutRevision, state: 'rolling', ...traffic,
         } }
         fields.grant = {
           agentId: saved.agentId, action: 'pause', rolloutId: saved.rolloutId,
@@ -253,12 +255,14 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
   })
 
   router.post('/demo/run', authenticate, json, async (request, response) => {
-    if (!exactObject(request.body, [])) return invalid(response)
+    const input = request.body
+    const legacy = exactObject(input, [])
+    if (!legacy && !isCheckoutSample(input)) return invalid(response)
     try {
       const actor = agentActor(response.locals.reviewerSession.workspaceId)
       const results = []
-      const run = async (input, expectedStatus) => {
-        const result = await executeAgentTool(database, actor, input)
+      const run = async (input, expectedStatus, options) => {
+        const result = await executeAgentTool(database, actor, input, options)
         results.push(result)
         return result.status === expectedStatus
       }
@@ -269,10 +273,15 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
       if (!await run({ tool: 'get_rollout', ...target }, 200)) {
         return response.status(results.at(-1).status).json({ results })
       }
-      if (!await run({ tool: 'add_observation', ...target, note: 'Candidate errors are elevated in the five-minute sample.' }, 200)) {
+      const evaluation = legacy ? null : evaluateCheckoutSample(input)
+      const simulation = evaluation ? { ...input, recommendation: evaluation.recommendation } : null
+      const note = evaluation?.reason ?? 'Candidate errors are elevated in the five-minute sample.'
+      if (!await run({ tool: 'add_observation', ...target, note }, 200, { simulation })) {
         return response.status(results.at(-1).status).json({ results })
       }
-      await run({ tool: 'request_pause', ...target, observationId: results.at(-1).body.observation.id }, 200)
+      if (!evaluation || evaluation.recommendation === 'recommend_pause') {
+        await run({ tool: 'request_pause', ...target, observationId: results.at(-1).body.observation.id }, 200)
+      }
       return response.status(results.at(-1).status).json({ results })
     } catch {
       return unavailable(response)

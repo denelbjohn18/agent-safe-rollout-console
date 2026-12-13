@@ -37,13 +37,13 @@ For the Vercel host and Atlas connection, see [deployment setup](DEPLOYMENT.md).
 
 ## Browser walkthrough
 
-Select **Start guided demo** to reveal the sign-in form. Use the reviewer code provided with the hosted demo, or use `DEMO_ACCESS_CODE` from your `.env` for the [local console](http://127.0.0.1:5173). The app clears the access code after sign-in and uses an `HttpOnly` reviewer cookie.
+Select **Try the demo** to reveal the sign-in form. Use the reviewer code provided with the hosted demo, or use `DEMO_ACCESS_CODE` from your `.env` for the [local console](http://127.0.0.1:5173). The app clears the access code after sign-in and uses an `HttpOnly` reviewer cookie.
 
-1. **Rollouts:** inspect Checkout `checkout-r42`, candidate `v42`, CI Passed, and the five-minute 5.2% versus 0.4% error comparison. **Run demo agent** returns four ordered outcomes, including Billing Denied, and creates a pending request while Checkout remains rolling at 10%.
-2. **Approvals:** **Review pause request** opens the exact request and saved evidence. **Approve pause** shows **Approved · waiting for agent**, with the rollout still rolling at 10%. **Deny** records a rejection instead.
-3. **Apply:** **Run agent apply** pauses Checkout at 10%. **Retry agent apply** is refused as **Already applied** and does not add another `Applied` event.
-4. **Audit Log:** inspect separate Requested, Approved, and Applied rows, each with a timestamp and expandable details. Reload keeps the same server workspace.
-5. **Reset demo:** confirm a fresh run for this session. A separate private browser context has its own sign-in and workspace and remains unaffected.
+1. In **Checkout**, the new version starts at 10% of requests and a 0.4% error rate. Raise errors to 5.2% with 1,000 requests to preview **Ask to pause**. At 500 requests, the preview says **Wait for more requests**. **Run demo agent** checks access to Billing, reads Checkout, and saves the sample. It requests a pause when the demo has at least 1,000 requests and at least 2.4% errors.
+2. In **Review**, check the saved numbers and what the pause would change. Choose **Approve pause** to allow the agent to pause the update or **Decline** to let it continue.
+3. In **Pause**, select **Run agent to pause** to keep the new version at the percentage shown on the request. **Try pausing again** shows that the approval has already been used.
+4. In **History**, open the events for the request, decision, pause, and retry. Each event shows its time and details.
+5. Use the logo to go home and **Continue Agent Demo** to return to the same screen or request. **Reset demo** starts a fresh run for the current session. Other reviewers keep their own runs.
 
 The UI refreshes every 15 seconds while visible and after actions, with a manual Refresh and last-updated time. Failed reads preserve the last confirmed data and selection; mutation controls stay disabled until the workspace is refreshed. Keyboard focus and an inline result announce completed decisions. The layout stacks at narrow widths and honors reduced motion.
 
@@ -89,12 +89,12 @@ Reviewer routes use a signed, opaque `rollout_session` cookie, distinct from the
 | --- | --- |
 | `POST /api/reviewer/sign-in` | `{accessCode}` creates a fresh workspace and sets the cookie; returns `{workspace}`. |
 | `GET /api/reviewer/workspace` | Returns `{workspace}` for the session, including evidence, requests, and audit history. |
-| `POST /api/reviewer/demo/run` | `{}` runs fixed Billing denial, Checkout read, observation, and pause-request calls; returns `{results}`. |
+| `POST /api/reviewer/demo/run` | `{candidateErrorRate,requestCount,trafficPercent}` runs the Billing scope check and Checkout read, saves the simulated sample and recommendation, and requests a pause when the sample meets the demo rule. Returns `{results}`. Omitting `trafficPercent` uses the current share. The original `{}` input runs the seeded pause scenario for existing API callers. |
 | `POST /api/reviewer/requests/:requestId/decision` | `{decision:"approve"\|"reject",rolloutRevision}` decides a pending request; returns `{requestId,pauseRequest}`. |
 | `POST /api/reviewer/demo/apply` | `{requestId}` runs the Checkout agent's apply call in the session's workspace. |
 | `POST /api/reviewer/reset` | `{}` creates a fresh workspace and rotates the cookie; returns `{workspace}`. Earlier data remains stored, and the old cookie stops authorizing access. |
 
-The fixed demo routes execute as `demo-agent` through the same dispatcher as the bearer API. They resolve the workspace from the reviewer session and never expose the agent token or accept caller-supplied identities/workspaces. A bearer token alone cannot approve or reject. Two sign-ins have independent state; resetting one does not change the other.
+The demo routes execute as `demo-agent` through the same dispatcher as the bearer API. They resolve the workspace from the reviewer session and never expose the agent token or accept caller-supplied identities/workspaces. The simulator stores its sample in the observation, which the reviewer sees on the linked request. The rollout retains its seeded metrics. A bearer token alone cannot approve or reject. Two sign-ins have independent state; resetting one does not change the other.
 
 Approval checks the pending request, the revision the reviewer saw, and the current rolling Checkout rollout. One MongoDB write records the reviewer and decision time, marks the request approved, creates a five-minute grant bound to the requesting agent, pause action, rollout, and revision, and appends `Approved`. Rejection records `Rejected` and leaves the rollout unchanged. Conflicting decisions return `409` after a `Denied` audit append.
 
@@ -122,7 +122,7 @@ npm run test:browser
 
 `npm test` runs HTTP and dispatcher tests and intentionally skips the opt-in MongoDB suites. The explicit MongoDB command fails if the database is unavailable. Each suite creates and cleans up only its uniquely named temporary database, never the application database. Coverage includes actual query projections/replies, evidence for distinct Checkout rollouts, atomic record/audit writes, CI overwrite rejection, Billing isolation, fabricated/foreign/stale observations, expiry and revision races, delayed/failed writes, concurrent append preservation, signed sessions, origin checks, reset isolation, invalid grants, competing decisions, and simultaneous apply retries.
 
-The four Playwright tests run actual Chromium against the local app. They cover the visible lifecycle and persisted audit results, reload, two browser contexts and reset isolation, keyboard use at 390 px, and failed-refresh recovery. At 1280×720, the single Run demo agent button and both error metrics must be in view initially and after reset. Tests create fresh reviewer workspaces and preserve old data; screenshots go to ignored `test-results/`.
+The Playwright tests run actual Chromium against the local app. They cover simulated previews, saved evidence, the approval lifecycle and audit results, reload, two browser contexts and reset isolation, keyboard use at 390 px, and failed-refresh recovery. They also check that the simulation controls and Run demo agent button fit on 1280×600 at sign-in and 1280×720 after reset. Tests create fresh reviewer workspaces and preserve old data. Screenshots go to ignored `test-results/`.
 
 ## Code0 activity record — December 11, 2026
 

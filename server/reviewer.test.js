@@ -229,6 +229,8 @@ test('extra client authority fields fail before workspace mutations', async (con
   for (const [path, body] of [
     ['/reset', { workspaceId: 'other-workspace' }],
     ['/demo/run', { service: 'Billing' }],
+    ['/demo/run', { candidateErrorRate: 5.2, requestCount: 1000, stableErrorRate: 0 }],
+    ['/demo/run', { candidateErrorRate: 5.2, requestCount: 1000, recommendation: 'recommend_pause' }],
     ['/demo/apply', { requestId: 'request-1', workspaceId: 'other-workspace' }],
     ['/requests/request-1/decision', { decision: 'approve', rolloutRevision: 1, reviewerId: 'other-reviewer' }],
   ]) {
@@ -238,6 +240,28 @@ test('extra client authority fields fail before workspace mutations', async (con
     assert.equal(response.status, 400)
   }
   assert.equal(database.calls.filter((call) => call.operation !== 'findOne').length, mutationsBefore)
+})
+
+test('the reviewer demo rejects malformed simulated samples before dispatch', async (context) => {
+  const database = memoryDatabase()
+  const request = await serve(context, database)
+  const { cookie } = await signIn(request)
+  const callsBefore = database.calls.length
+  for (const body of [
+    { candidateErrorRate: 5.2 }, { requestCount: 1000 },
+    { candidateErrorRate: '5.2', requestCount: 1000 }, { candidateErrorRate: -1, requestCount: 1000 },
+    { candidateErrorRate: 101, requestCount: 1000 }, { candidateErrorRate: 5.2, requestCount: -1 },
+    { candidateErrorRate: 5.2, requestCount: 1000.5 }, { candidateErrorRate: 5.2, requestCount: '1000' },
+    ...[-1, 101, 25.5, '25', null].map((trafficPercent) => ({ candidateErrorRate: 5.2, requestCount: 1000, trafficPercent })),
+  ]) {
+    const response = await request('/demo/run', {
+      method: 'POST', cookie, headers: { origin: settings.appOrigin }, body,
+    })
+    assert.equal(response.status, 400)
+    assert.deepEqual(await response.json(), { error: 'Invalid input' })
+  }
+  assert.ok(database.calls.slice(callsBefore).every(({ name, operation }) =>
+    name === 'reviewerSessions' && operation === 'findOne'))
 })
 
 test('an unacknowledged sign-in write never returns a session cookie', async (context) => {

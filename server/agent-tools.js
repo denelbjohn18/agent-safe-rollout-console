@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { SAMPLE_WINDOW_MINUTES, STABLE_ERROR_RATE } from '../shared/checkout-simulation.js'
 
 function validIdentifier(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)
@@ -32,7 +33,7 @@ export function agentActor(workspaceId) {
   }
 }
 
-export async function executeAgentTool(database, actor, input) {
+export async function executeAgentTool(database, actor, input, { simulation } = {}) {
   if (!validInput(input)) return { status: 400, body: { error: 'Invalid input' } }
 
   const { tool, service, rolloutId } = input
@@ -109,7 +110,9 @@ export async function executeAgentTool(database, actor, input) {
           || grant.consumedAt !== null || !(grant.expiresAt instanceof Date)
           || !Number.isFinite(grant.expiresAt.getTime())) return 'Approval conflict'
         if (grant.expiresAt <= time) return 'Approval expired'
-        if (saved.rolloutRevision !== current.rollouts[0].revision || current.rollouts[0].state !== 'rolling') {
+        const target = current.rollouts[0]
+        if (saved.rolloutRevision !== target.revision || target.state !== 'rolling'
+          || (saved.trafficPercent !== undefined && saved.trafficPercent !== target.trafficPercent)) {
           return 'Rollout state conflict'
         }
         return null
@@ -130,6 +133,10 @@ export async function executeAgentTool(database, actor, input) {
         'grant.expiresAt': { $eq: saved.grant.expiresAt, $gt: appliedAt }, 'grant.consumedAt': null,
       }
       const activeRollout = { id: rolloutId, service: actor.service, revision: rollout.revision, state: 'rolling' }
+      if (saved.trafficPercent !== undefined) {
+        requestMatch.trafficPercent = saved.trafficPercent
+        activeRollout.trafficPercent = saved.trafficPercent
+      }
       // A single document update consumes the permit and commits state plus its audit.
       const result = await workspaces.updateOne({
         _id: actor.workspaceId, expiresAt: { $gt: appliedAt },
@@ -175,13 +182,15 @@ export async function executeAgentTool(database, actor, input) {
       const saved = currentWorkspace.observations?.[0]
       return saved && saved.id === observationMatch.id && saved.agentId === actor.id
         && saved.rolloutId === rolloutId && saved.rolloutRevision === currentWorkspace.rollouts[0].revision
+        && (!saved.evidence?.simulated || (saved.recommendation === 'recommend_pause'
+          && saved.evidence.trafficPercent === currentWorkspace.rollouts[0].trafficPercent))
         ? saved : null
     }
 
-    if (tool === 'request_pause') {
-      if (rollout.state !== 'rolling') return await deny('Rollout state conflict', 409)
-      if (!observationFor(workspace)) return await deny('Observation conflict', 409)
-    }
+    const requiresRolling = tool === 'request_pause' || Boolean(simulation)
+    if (requiresRolling && rollout.state !== 'rolling') return await deny('Rollout state conflict', 409)
+    const observation = tool === 'request_pause' ? observationFor(workspace) : null
+    if (tool === 'request_pause' && !observation) return await deny('Observation conflict', 409)
 
     const createdAt = new Date()
     const filter = {
@@ -189,19 +198,36 @@ export async function executeAgentTool(database, actor, input) {
       expiresAt: { $gt: createdAt },
       rollouts: { $elemMatch: { ...rolloutMatch.$elemMatch, revision: rollout.revision } },
     }
+    if (requiresRolling) filter.rollouts.$elemMatch.state = 'rolling'
     let record
     let recordKey
     let responseKey
     let event
+    let updatedRollout
     if (tool === 'add_observation') {
+      const trafficPercent = simulation?.trafficPercent ?? rollout.trafficPercent
+      if (trafficPercent !== rollout.trafficPercent) {
+        if (rollout.revision === Number.MAX_SAFE_INTEGER) throw new Error('Revision cannot advance')
+        updatedRollout = { ...rollout, trafficPercent, revision: rollout.revision + 1 }
+      }
       record = {
-        id: randomUUID(), rolloutId: rollout.id, rolloutRevision: rollout.revision,
+        id: randomUUID(), rolloutId: rollout.id, rolloutRevision: updatedRollout?.revision ?? rollout.revision,
         agentId: actor.id, note: input.note.trim(),
         evidence: {
           candidateVersion: rollout.candidateVersion, stableVersion: rollout.stableVersion,
-          trafficPercent: rollout.trafficPercent, metrics: structuredClone(rollout.metrics),
+          trafficPercent, metrics: structuredClone(rollout.metrics),
         },
         createdAt,
+      }
+      if (simulation) {
+        record.recommendation = simulation.recommendation
+        record.evidence.simulated = true
+        record.evidence.metrics = {
+          windowMinutes: SAMPLE_WINDOW_MINUTES,
+          candidateErrorRate: simulation.candidateErrorRate,
+          stableErrorRate: STABLE_ERROR_RATE,
+          requestCount: simulation.requestCount,
+        }
       }
       recordKey = 'observations'
       responseKey = 'observation'
@@ -209,21 +235,31 @@ export async function executeAgentTool(database, actor, input) {
     } else {
       record = {
         id: requestId, agentId: actor.id, rolloutId: rollout.id, rolloutRevision: rollout.revision,
-        observationId: observationFor(workspace).id, status: 'pending', createdAt,
+        observationId: observation.id, status: 'pending', createdAt,
       }
       recordKey = 'pauseRequests'
       responseKey = 'pauseRequest'
       event = auditEvent('Requested', 'Pause requested', createdAt)
-      filter.rollouts.$elemMatch.state = 'rolling'
       filter.observations = { $elemMatch: { ...observationMatch, rolloutRevision: rollout.revision } }
+      if (observation.evidence?.simulated) {
+        record.trafficPercent = observation.evidence.trafficPercent
+        filter.rollouts.$elemMatch.trafficPercent = record.trafficPercent
+        filter.observations.$elemMatch.recommendation = 'recommend_pause'
+        filter.observations.$elemMatch['evidence.trafficPercent'] = record.trafficPercent
+      }
     }
 
-    // The record and its audit are committed together without changing the rollout.
-    const result = await workspaces.updateOne(filter, {
-      $push: { [recordKey]: record, auditEvents: event },
-    })
+    // A traffic change and the observation of that revision belong to the same simulation run.
+    const update = { $push: { [recordKey]: record, auditEvents: event } }
+    if (updatedRollout) {
+      update.$set = { 'rollouts.$.trafficPercent': updatedRollout.trafficPercent }
+      update.$inc = { 'rollouts.$.revision': 1 }
+    }
+    const result = await workspaces.updateOne(filter, update)
     if (result.acknowledged === true && result.matchedCount === 1 && result.modifiedCount === 1) {
-      return { status: 200, body: { requestId, [responseKey]: record } }
+      const body = { requestId, [responseKey]: record }
+      if (updatedRollout) body.rollout = updatedRollout
+      return { status: 200, body }
     }
     if (result.acknowledged === true && result.matchedCount === 0 && result.modifiedCount === 0) {
       // Recheck only the scoped target to classify a definite conditional miss.
@@ -232,7 +268,7 @@ export async function executeAgentTool(database, actor, input) {
       const currentRollout = current.rollouts[0]
       if (!validRevision(currentRollout)) throw new Error('Invalid stored rollout revision')
       if (currentRollout.revision !== rollout.revision
-        || (tool === 'request_pause' && currentRollout.state !== 'rolling')) {
+        || (requiresRolling && currentRollout.state !== 'rolling')) {
         return await deny('Rollout state conflict', 409)
       }
       if (tool === 'request_pause' && !observationFor(current)) return await deny('Observation conflict', 409)

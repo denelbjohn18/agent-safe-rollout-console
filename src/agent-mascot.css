@@ -1,0 +1,46 @@
+.agent-mascot {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 34px;
+  height: 30px;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.agent-mascot > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 999px;
+}
+
+.agent-mascot-dot {
+  background: var(--yellow);
+  opacity: 0;
+}
+
+.agent-mascot-face {
+  width: 26px;
+  height: 26px;
+  background: #0f0f0f;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transform: translate(-50%, -50%);
+}
+
+.agent-mascot-eye {
+  width: 3.45px;
+  height: 7.6px;
+  background: var(--text);
+  transform: translate(-50%, -50%) translate(var(--eye-x), var(--eye-y)) rotate(19deg);
+}
+
+.agent-mascot-eye-left {
+  --eye-x: -3.65px;
+  --eye-y: -.85px;
+}
+
+.agent-mascot-eye-right {
+  --eye-x: 3.65px;
+  --eye-y: .95px;
+}

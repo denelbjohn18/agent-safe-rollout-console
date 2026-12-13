@@ -267,6 +267,99 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
     assert.deepEqual(await app.read(), app.workspace)
   })
 
+  await context.test('the demo saves every simulated sample and only a qualifying one opens a pause request', async (t) => {
+    const app = await setup(t)
+    const { cookie, workspace } = await app.signIn()
+    const original = await app.read(workspace._id)
+    const examples = [
+      { candidateErrorRate: 0.4, requestCount: 1000, recommendation: 'continue' },
+      { candidateErrorRate: 5.2, requestCount: 500, recommendation: 'collect_more_data' },
+      { candidateErrorRate: 5.2, requestCount: 999, recommendation: 'collect_more_data' },
+      { candidateErrorRate: 2.39, requestCount: 1000, recommendation: 'continue' },
+      { candidateErrorRate: 2.4, requestCount: 1000, recommendation: 'recommend_pause' },
+      { candidateErrorRate: 5.2, requestCount: 1000, recommendation: 'recommend_pause' },
+    ]
+    const expectedRequests = []
+    for (const [index, { recommendation, ...sample }] of examples.entries()) {
+      const response = await app.request('/api/reviewer/demo/run', { cookie, body: sample })
+      assert.equal(response.status, 200)
+      const { results } = response.body
+      const shouldRequest = recommendation === 'recommend_pause'
+      assert.deepEqual(results.map(({ status }) => status), shouldRequest ? [403, 200, 200, 200] : [403, 200, 200])
+      const observation = results[2].body.observation
+      assert.equal(observation.recommendation, recommendation)
+      assert.match(observation.note, /requests observed|pause limit/)
+      assert.deepEqual(observation.evidence, {
+        candidateVersion: 'v42', stableVersion: 'v41', trafficPercent: 10, simulated: true,
+        metrics: { ...sample, stableErrorRate: 0.4, windowMinutes: 5 },
+      })
+      if (shouldRequest) {
+        const { pauseRequest } = results[3].body
+        assert.equal(pauseRequest.status, 'pending')
+        assert.equal(pauseRequest.observationId, observation.id)
+        expectedRequests.push(pauseRequest)
+      }
+      const stored = await app.read(workspace._id)
+      assert.deepEqual(stored.rollouts, original.rollouts)
+      assert.equal(stored.observations.length, index + 1)
+      assert.deepEqual(stored.observations.at(-1).evidence, observation.evidence)
+      assert.equal(stored.observations.at(-1).recommendation, recommendation)
+      assert.deepEqual(stored.pauseRequests.map(({ id }) => id), expectedRequests.map(({ id }) => id))
+      assert.equal(stored.auditEvents.filter(({ outcome }) => outcome === 'Requested').length, expectedRequests.length)
+    }
+
+    const request = expectedRequests.at(-1)
+    const reviewed = await app.request('/api/reviewer/workspace', { cookie })
+    assert.equal(reviewed.status, 200)
+    const evidence = reviewed.body.workspace.observations.find(({ id }) => id === request.observationId)
+    assert.equal(evidence.evidence.metrics.candidateErrorRate, 5.2)
+    assert.equal(evidence.evidence.metrics.requestCount, 1000)
+    assert.equal((await app.demoApply(cookie, request.id)).status, 409)
+    assert.equal((await app.decide(cookie, request.id)).status, 200)
+    const approved = await app.read(workspace._id)
+    assert.deepEqual(approved.rollouts, original.rollouts)
+    assert.equal((await app.demoApply(cookie, request.id)).status, 200)
+    assertApplied(approved, await app.read(workspace._id), request.id)
+  })
+
+  await context.test('a simulated traffic change binds the pause request and invalidates earlier approvals', async (t) => {
+    const app = await setup(t)
+    const { cookie, workspace } = await app.signIn()
+    const initial = await app.read(workspace._id)
+
+    async function runAt(trafficPercent, revision) {
+      const response = await app.request('/api/reviewer/demo/run', {
+        cookie, body: { candidateErrorRate: 5.2, requestCount: 1000, trafficPercent },
+      })
+      assert.equal(response.status, 200)
+      const { results } = response.body
+      const { observation } = results[2].body
+      const { pauseRequest } = results[3].body
+      assert.equal(observation.evidence.trafficPercent, trafficPercent)
+      assert.equal(observation.rolloutRevision, revision)
+      assert.equal(pauseRequest.trafficPercent, trafficPercent)
+      assert.equal(pauseRequest.rolloutRevision, revision)
+      assert.equal(pauseRequest.observationId, observation.id)
+      const stored = await app.read(workspace._id)
+      assert.deepEqual(stored.rollouts, [{ ...initial.rollouts[0], trafficPercent, revision }, initial.rollouts[1]])
+      assert.equal(stored.pauseRequests.at(-1).trafficPercent, trafficPercent)
+      return pauseRequest
+    }
+
+    const first = await runAt(25, 2)
+    assert.equal((await app.decide(cookie, first.id, 'approve', first.rolloutRevision)).status, 200)
+    const second = await runAt(40, 3)
+    assert.equal((await app.demoApply(cookie, first.id)).status, 409)
+    assert.equal((await app.decide(cookie, second.id, 'approve', second.rolloutRevision)).status, 200)
+    const approved = await app.read(workspace._id)
+    assert.equal(approved.rollouts[0].state, 'rolling')
+    assert.equal(approved.rollouts[0].trafficPercent, 40)
+    const applied = await app.demoApply(cookie, second.id)
+    assert.equal(applied.status, 200)
+    assert.equal(applied.body.rollout.trafficPercent, 40)
+    assertApplied(approved, await app.read(workspace._id), second.id)
+  })
+
   await context.test('eight simultaneous bearer applies produce one state change and one Applied event', async (t) => {
     const app = await setup(t, seedApproval)
     const requestId = app.workspace.pauseRequests[0].id

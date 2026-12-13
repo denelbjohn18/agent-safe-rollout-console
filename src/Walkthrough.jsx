@@ -1,15 +1,25 @@
 import React from 'react'
+import AgentMascot from './AgentMascot.jsx'
+import {
+  evaluateCheckoutSample, MINIMUM_REQUEST_COUNT, PAUSE_ERROR_RATE, SAMPLE_WINDOW_MINUTES, STABLE_ERROR_RATE,
+} from '../shared/checkout-simulation.js'
 
 const rolloutLabel = (state) => state === 'paused' ? 'Paused' : state === 'rolling' ? 'Rolling out' : state
-const requestLabels = { pending: 'Pending', approved: 'Approved · waiting for agent', applied: 'Applied', rejected: 'Rejected' }
+const requestLabels = { pending: 'Waiting for review', approved: 'Approved', applied: 'Applied', rejected: 'Declined' }
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const requestCountFormat = new Intl.NumberFormat()
 const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : '—'
+const recommendationLabels = {
+  collect_more_data: 'Wait for more requests',
+  continue: 'Keep updating',
+  recommend_pause: 'Ask to pause',
+}
 
 export function Feedback({ notice, resultRef, onCurrentRollout }) {
   if (!notice) return null
   return <div className="notice" data-tone={notice.tone} role="status" tabIndex={-1} ref={resultRef}>
     <p>{notice.message}</p>
-    {notice.showCurrent && <button className="btn btn-quiet" onClick={onCurrentRollout}>View current rollout</button>}
+    {notice.showCurrent && onCurrentRollout && <button className="btn btn-quiet" onClick={onCurrentRollout}>Back to Checkout</button>}
   </div>
 }
 
@@ -35,10 +45,10 @@ function Status({ children, tone }) {
 export function GuideNav({ tab, requestStatus, onNavigate, requestId, busy }) {
   const applying = ['approved', 'applied'].includes(requestStatus)
   const steps = [
-    { id: 'rollouts', label: 'Rollouts' },
-    { id: 'approvals', label: 'Approvals' },
-    { id: 'apply', label: 'Apply' },
-    { id: 'audit', label: 'Audit Log' },
+    { id: 'rollouts', label: 'Checkout' },
+    { id: 'approvals', label: 'Review' },
+    { id: 'apply', label: 'Pause' },
+    { id: 'audit', label: 'History' },
   ]
   const step = tab === 'approvals' && applying ? 'apply' : tab
   return <nav aria-label="Demo steps" className="guide-nav">
@@ -64,15 +74,20 @@ export function GuideNav({ tab, requestStatus, onNavigate, requestId, busy }) {
   </nav>
 }
 
-function Evidence({ evidence }) {
-  const { candidateErrorRate, stableErrorRate, windowMinutes } = evidence.metrics
+function Evidence({ evidence, reason }) {
+  const { candidateErrorRate, stableErrorRate, windowMinutes, requestCount } = evidence.metrics
   const scale = Math.max(10, candidateErrorRate, stableErrorRate)
   const metrics = [
-    { label: 'Candidate', version: evidence.candidateVersion, value: candidateErrorRate },
-    { label: 'Stable', version: evidence.stableVersion, value: stableErrorRate },
+    { label: 'New version', version: evidence.candidateVersion, value: candidateErrorRate },
+    { label: 'Previous version', version: evidence.stableVersion, value: stableErrorRate },
   ]
   return <section className="evidence" aria-label="Error rate evidence">
-    <div className="grid-caption"><h2>Error rate</h2><span>{windowMinutes}-minute sample</span></div>
+    <div className="grid-caption">
+      <div className="evidence-caption-title"><h2>Error rate</h2>{reason && <p className="evidence-reason">{reason}</p>}</div>
+      <span>{evidence.simulated
+        ? `Simulated sample · ${windowMinutes} minutes · ${requestCountFormat.format(requestCount)} requests`
+        : `${windowMinutes}-minute sample`}</span>
+    </div>
     <div className="evidence-grid">
       {metrics.map(({ label, version, value }) => <div className="metric" key={label}>
         <span className="metric-label">{label} <span className="mono">{version}</span></span>
@@ -83,8 +98,60 @@ function Evidence({ evidence }) {
   </section>
 }
 
-const actionNames = ['Billing scope check', 'Read Checkout rollout', 'Save error observation', 'Request pause']
+function CheckoutSimulator({ rollout, sample, onChange, disabled, trafficPercent, trafficDisabled }) {
+  const { recommendation, reason } = evaluateCheckoutSample(sample)
+  return <section className="simulation" aria-label="Checkout simulator">
+    <div className="grid-caption">
+      <h2>Set the demo numbers</h2>
+      <span>Simulated {SAMPLE_WINDOW_MINUTES} minutes · Previous version {rollout.stableVersion} at {STABLE_ERROR_RATE}% errors</span>
+    </div>
+    <div className="simulation-controls">
+      <div className="metric">
+        <label className="metric-label" htmlFor="simulated-error-rate">Error rate</label>
+        <output className="metric-value" htmlFor="simulated-error-rate" aria-live="off">{sample.candidateErrorRate.toFixed(1)}%</output>
+        <input id="simulated-error-rate" type="range" min="0" max="10" step="0.1"
+          value={sample.candidateErrorRate} aria-valuetext={`${sample.candidateErrorRate.toFixed(1)}%`}
+          disabled={disabled} onChange={(event) => onChange({ ...sample, candidateErrorRate: event.target.valueAsNumber })} />
+      </div>
+      <div className="metric">
+        <label className="metric-label" htmlFor="simulated-request-count">Number of requests</label>
+        <output className="metric-value" htmlFor="simulated-request-count" aria-live="off">{requestCountFormat.format(sample.requestCount)}</output>
+        <input id="simulated-request-count" type="range" min="0" max="2000" step="100"
+          value={sample.requestCount} aria-valuetext={`${requestCountFormat.format(sample.requestCount)} requests`}
+          disabled={disabled} onChange={(event) => onChange({ ...sample, requestCount: event.target.valueAsNumber })} />
+      </div>
+      {rollout.state === 'rolling' && <div className="metric">
+        <label className="metric-label" htmlFor="simulated-traffic">Share on the new version</label>
+        <output className="metric-value" htmlFor="simulated-traffic" aria-live="off">{trafficPercent}%</output>
+        <input id="simulated-traffic" type="range" min="0" max="100" value={trafficPercent}
+          aria-valuetext={`${trafficPercent}% of requests`}
+          disabled={trafficDisabled} onChange={(event) => onChange({ ...sample, trafficPercent: event.target.valueAsNumber })} />
+      </div>}
+    </div>
+    <div className="simulation-preview" data-recommendation={recommendation} role="status" aria-label="What the agent would do" aria-atomic="true">
+      <div><span className="subtle-label">What the agent would do</span><strong>{recommendationLabels[recommendation]}</strong></div>
+      <p>{reason}</p>
+    </div>
+    <p className="simulation-rule">The agent asks to pause at {PAUSE_ERROR_RATE}% errors or higher, once there are at least {requestCountFormat.format(MINIMUM_REQUEST_COUNT)} requests.</p>
+  </section>
+}
+
+function SavedEvaluation({ observation, resultRef }) {
+  const { candidateErrorRate, stableErrorRate, requestCount } = observation.evidence.metrics
+  return <section className="saved-evaluation" aria-label="Last run">
+    <div className="grid-caption">
+      <h2>Last run</h2>
+      <span>{candidateErrorRate}% new · {stableErrorRate}% previous · {requestCountFormat.format(requestCount)} requests</span>
+    </div>
+    <p ref={resultRef} role={resultRef ? 'status' : undefined} tabIndex={resultRef ? -1 : undefined}>
+      <strong>{recommendationLabels[observation.recommendation]}</strong> · {observation.note}
+    </p>
+  </section>
+}
+
+const actionNames = ['Check access to Billing', 'Read the Checkout update', 'Save the error sample', 'Ask to pause the update']
 const actionOutcomes = ['Allowed', 'Allowed', 'Observed', 'Requested']
+const agentOutcomeLabels = { Denied: 'Blocked', Observed: 'Saved' }
 
 function AgentOutcomes({ results, history }) {
   const steps = results.length
@@ -98,58 +165,87 @@ function AgentOutcomes({ results, history }) {
         : event.tool === 'add_observation' ? actionNames[2] : actionNames[3],
       outcome: event.outcome,
     }))
-  return <ol className="outcome-list" aria-label="Demo agent outcomes">
+  return <ol className="outcome-list" aria-label="Agent actions">
     {steps.map(({ title, outcome, reason }, index) => <li key={index}>
       <span>{title}{outcome === 'Stopped' && reason && <small>{reason}</small>}</span>
-      <Status tone={outcome === 'Denied' || outcome === 'Stopped' ? 'blocked' : undefined}>{outcome}</Status>
+      <Status tone={outcome === 'Denied' || outcome === 'Stopped' ? 'blocked' : undefined}>{agentOutcomeLabels[outcome] ?? outcome}</Status>
     </li>)}
   </ol>
 }
 
-export function RolloutsView({ workspace, onReview, onRun, disabled, busy, results, notice, resultRef, footer }) {
+function matchesRollout(request, rollout) {
+  return rollout.state === 'rolling' && request.rolloutRevision === rollout.revision
+    && (request.trafficPercent === undefined || request.trafficPercent === rollout.trafficPercent)
+}
+
+function isReviewable(request, rollout) {
+  return request && (request.status === 'applied' || (request.status !== 'rejected' && matchesRollout(request, rollout)
+    && (request.status !== 'approved' || Date.parse(request.grant?.expiresAt) > Date.now())))
+}
+
+const checkoutRequestCopy = {
+  pending: ['The agent asked to pause this update. Review the request to decide.', 'Review pause request'],
+  approved: ['The pause is approved. Open the request to let the agent apply it.', 'Open approved request'],
+  applied: ['Checkout is paused. Open the request to see what changed.', 'View pause details'],
+}
+
+export function RolloutsView({ workspace, sample, onSampleChange, onReview, onRun, disabled, busy, results, notice, resultRef, footer }) {
   const checkout = workspace.rollouts.find((item) => item.service === 'Checkout')
   const billing = workspace.rollouts.find((item) => item.service === 'Billing')
-  const latest = workspace.pauseRequests.filter((item) => item.rolloutId === checkout.id).at(-1)
+  const requests = workspace.pauseRequests.filter((item) => item.rolloutId === checkout.id)
+  const runRequestId = results.at(-1)?.body.pauseRequest?.id
+  const reviewRequest = requests.find((item) => item.id === runRequestId && isReviewable(item, checkout)) ?? requests.at(-1)
   const history = workspace.auditEvents.filter((event) => event.actor === 'demo-agent'
     && ['get_rollout', 'add_observation', 'request_pause'].includes(event.tool)).slice(-4)
-  const hasOutcomes = results.length > 0 || history.length > 0
-  const expired = latest?.status === 'approved' && Date.parse(latest.grant?.expiresAt) <= Date.now()
-  const canReview = latest && latest.status !== 'rejected' && !expired
-  const description = hasOutcomes
-    ? 'See what the scoped agent could do before a human makes the decision.'
-    : 'The candidate passed CI. Its simulated error rate is higher than the stable release.'
+  const observation = workspace.observations.findLast((item) => item.rolloutId === checkout.id && item.evidence.simulated)
+  const running = busy === 'demo'
+  const canReview = !running && isReviewable(reviewRequest, checkout)
+  const canChooseTraffic = !canReview && checkout.state === 'rolling'
+  const trafficPercent = canChooseTraffic ? sample.trafficPercent ?? checkout.trafficPercent : checkout.trafficPercent
+  const savedResultRef = observation && !canReview && notice?.tone === 'success' ? resultRef : null
+  const [description, reviewAction] = canReview
+    ? checkoutRequestCopy[reviewRequest.status]
+    : ['Set an error rate, then run the agent to see if it asks for a pause.']
   return <section className="guide-stage" aria-label="Checkout rollout">
     <StageHeading title="Checkout" description={description} />
     <div className="work-panel">
       <div className="panel-summary">
-        <div><span className="subtle-label">Rollout</span><span className="mono">{checkout.id}</span></div>
-        <div><span className="subtle-label">Status</span><Status tone={checkout.state === 'rolling' ? 'active' : undefined}>{rolloutLabel(checkout.state)}</Status></div>
-        <div><span className="subtle-label">Traffic</span><strong>{checkout.trafficPercent}% traffic</strong></div>
-        <div><span className="subtle-label">Build check</span><Status tone={checkout.ci.verdict === 'passed' ? undefined : 'blocked'}>CI {checkout.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</Status></div>
+        <div><span className="subtle-label">Update ID</span><span className="mono">{checkout.id}</span></div>
+        <div><span className="subtle-label">Update status</span><Status tone={checkout.state === 'rolling' ? 'active' : undefined}>{rolloutLabel(checkout.state)}</Status></div>
+        {!canChooseTraffic && <div>
+          <span className="subtle-label">Requests on the new version</span>
+          <strong>{trafficPercent}%</strong>
+        </div>}
+        <div><span className="subtle-label">Build check</span><Status tone={checkout.ci.verdict === 'passed' ? undefined : 'blocked'}>{checkout.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</Status></div>
       </div>
-      {hasOutcomes ? <div className="panel-body">
-        <div className="grid-caption"><h2>Agent run</h2><span>Checkout scope</span></div>
-        <AgentOutcomes results={results} history={history} />
-      </div> : <div className="panel-body"><Evidence evidence={checkout} /></div>}
-      <Feedback notice={notice} resultRef={resultRef} />
+      {canReview ? <div className="panel-body">
+        <div className="grid-caption"><h2>What the agent did</h2><span>Access is limited to Checkout</span></div>
+        <AgentOutcomes results={reviewRequest.id === runRequestId ? results : []} history={history} />
+      </div> : <div className="panel-body">
+        <CheckoutSimulator rollout={checkout} sample={sample} onChange={onSampleChange} disabled={Boolean(busy)}
+          trafficPercent={trafficPercent} trafficDisabled={disabled} />
+        {observation && <SavedEvaluation observation={observation} resultRef={savedResultRef} />}
+      </div>}
+      <Feedback notice={savedResultRef ? null : notice} resultRef={resultRef} />
       <div className="panel-footer">
-        <p>{canReview ? 'Open the exact request and its saved evidence.' : 'The agent can read Checkout data and request a pause.'}</p>
-        {canReview
-          ? <button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => onReview(latest.id)}>Review pause request <span aria-hidden="true">→</span></button>
-          : <button className="btn btn-primary" disabled={disabled || checkout.state !== 'rolling'} onClick={onRun}>{busy === 'demo' ? 'Running agent…' : 'Run demo agent'} <span aria-hidden="true">→</span></button>}
+        <span className="agent-run-status" role="status">{running ? 'Running demo agent' : ''}</span>
+        {running
+          ? <button className="btn btn-primary agent-running" disabled><AgentMascot />Running agent…</button>
+          : canReview ? <button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => onReview(reviewRequest.id)}>{reviewAction} <span aria-hidden="true">→</span></button>
+          : <button className="btn btn-primary" disabled={disabled || checkout.state !== 'rolling'} onClick={() => onRun(trafficPercent)}>Run demo agent <span aria-hidden="true">→</span></button>}
       </div>
     </div>
     <GuideFooter {...footer}>
       {billing && <details className="extra-details">
-        <summary>Inspect Billing rollout</summary>
-        <p>Billing is visible to the reviewer and outside the agent’s scope.</p>
+        <summary>View Billing update details</summary>
+        <p>The reviewer can see Billing. The agent can only check Checkout.</p>
         <dl className="details-grid">
-          <div><dt>Rollout</dt><dd className="mono">{billing.id}</dd></div>
-          <div><dt>Current state</dt><dd>{rolloutLabel(billing.state)} · {billing.trafficPercent}% traffic</dd></div>
-          <div><dt>Candidate</dt><dd className="mono">{billing.candidateVersion}</dd></div>
-          <div><dt>Stable</dt><dd className="mono">{billing.stableVersion}</dd></div>
-          <div><dt>Build check</dt><dd>CI {billing.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</dd></div>
-          <div><dt>CI checked</dt><dd><time dateTime={billing.ci.checkedAt}>{stamp(billing.ci.checkedAt)}</time></dd></div>
+          <div><dt>Update ID</dt><dd className="mono">{billing.id}</dd></div>
+          <div><dt>Update status</dt><dd>{rolloutLabel(billing.state)} · {billing.trafficPercent}% on the new version</dd></div>
+          <div><dt>New version</dt><dd className="mono">{billing.candidateVersion}</dd></div>
+          <div><dt>Previous version</dt><dd className="mono">{billing.stableVersion}</dd></div>
+          <div><dt>Build check</dt><dd>{billing.ci.verdict === 'passed' ? 'Passed' : 'Failed'}</dd></div>
+          <div><dt>Build checked at</dt><dd><time dateTime={billing.ci.checkedAt}>{stamp(billing.ci.checkedAt)}</time></dd></div>
         </dl>
         <Evidence evidence={billing} />
       </details>}
@@ -157,13 +253,17 @@ export function RolloutsView({ workspace, onReview, onRun, disabled, busy, resul
   </section>
 }
 
-function ChangePreview({ traffic, applied }) {
+function ChangePreview({ traffic, applied, historical, resultRef }) {
+  const title = applied ? 'What changed' : historical ? 'Original pause request' : 'What a pause changes'
   return <section className="change-section" aria-label="Change preview">
-    <div className="grid-caption"><h2>{applied ? 'Verified change' : 'Proposed change'}</h2><span>Traffic stays fixed</span></div>
+    <div className="grid-caption"><h2>{title}</h2><span>Same share of requests</span></div>
     <div className="change-grid">
-      <div><span className="subtle-label">Before</span><strong>Rolling out at {traffic}%</strong></div>
+      <div><span className="subtle-label">Before</span><strong>Updating at {traffic}%</strong></div>
       <span className="change-arrow" aria-hidden="true">→</span>
-      <div><span className="subtle-label">{applied ? 'After' : 'After apply'}</span><strong>Paused at {traffic}%</strong></div>
+      <div>
+        <span className="subtle-label">{applied ? 'After' : 'If paused'}</span>
+        <strong ref={resultRef} role={resultRef ? 'status' : undefined} tabIndex={resultRef ? -1 : undefined}>Paused at {traffic}%</strong>
+      </div>
     </div>
   </section>
 }
@@ -173,14 +273,14 @@ function RequestDetails({ selected, observation, requests, onSelect }) {
     <summary>Request details</summary>
     <dl className="details-grid">
       <div><dt>Request ID</dt><dd className="mono">{selected.id}</dd></div>
-      <div><dt>Agent</dt><dd className="mono">{selected.agentId}</dd></div>
-      <div><dt>Observed revision</dt><dd className="mono">{selected.rolloutRevision}</dd></div>
-      <div><dt>Requested</dt><dd><time dateTime={selected.createdAt}>{stamp(selected.createdAt)}</time></dd></div>
-      {selected.decidedAt && <div><dt>Decision time</dt><dd><time dateTime={selected.decidedAt}>{stamp(selected.decidedAt)}</time></dd></div>}
-      {selected.appliedAt && <div><dt>Applied at</dt><dd><time dateTime={selected.appliedAt}>{stamp(selected.appliedAt)}</time></dd></div>}
+      <div><dt>Agent ID</dt><dd className="mono">{selected.agentId}</dd></div>
+      <div><dt>Update revision</dt><dd className="mono">{selected.rolloutRevision}</dd></div>
+      <div><dt>Requested at</dt><dd><time dateTime={selected.createdAt}>{stamp(selected.createdAt)}</time></dd></div>
+      {selected.decidedAt && <div><dt>Reviewed at</dt><dd><time dateTime={selected.decidedAt}>{stamp(selected.decidedAt)}</time></dd></div>}
+      {selected.appliedAt && <div><dt>Paused at</dt><dd><time dateTime={selected.appliedAt}>{stamp(selected.appliedAt)}</time></dd></div>}
     </dl>
     {observation && selected.status !== 'pending' && <Evidence evidence={observation.evidence} />}
-    <p>{observation ? observation.note : 'Attached evidence is unavailable.'}</p>
+    {(!observation?.evidence.simulated || selected.status !== 'pending') && <p>{observation ? observation.note : 'The error sample is unavailable.'}</p>}
     {requests.length > 1 && <ul className="request-list" aria-label="Other pause requests">
       {requests.filter((item) => item.id !== selected.id).map((request) => <li key={request.id}>
         <button className="btn btn-secondary" onClick={() => onSelect(request.id)}>{requestLabels[request.status]} <time dateTime={request.createdAt}>{stamp(request.createdAt)}</time></button>
@@ -190,10 +290,12 @@ function RequestDetails({ selected, observation, requests, onSelect }) {
 }
 
 const requestCopy = {
-  pending: ['Review the pause', 'Check the evidence, then decide whether the agent can pause this exact rollout.'],
-  approved: ['Apply the pause', 'The reviewer approved one pause. The rollout is still active until the agent applies it.'],
-  applied: ['Checkout paused', 'The pause held traffic at the same percentage. The approval has been used.'],
-  rejected: ['Pause rejected', 'The reviewer denied this request. Checkout continues rolling at its current traffic share.'],
+  pending: ['Should Checkout pause?', 'Compare the two error rates, then decide if the agent can pause this update.'],
+  approved: ['Pause approved', 'Checkout is still updating. Run the agent to stop the new version from getting a larger share of requests.'],
+  applied: ['Checkout paused', 'The agent used the approval. The new version keeps serving the same share of requests.'],
+  rejected: ['Pause declined', 'This decision left Checkout as it was. You can see the decision in the demo history.'],
+  stale: ['This request is out of date', 'The update has changed. Go back to Checkout and run the agent again to ask for a new pause.'],
+  expired: ['Approval expired', 'The agent needs a new approval. Go back to Checkout and run the agent again.'],
 }
 
 export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onApply, onAudit, onCurrentRollout, disabled, busy, notice, resultRef, footer }) {
@@ -201,8 +303,8 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
   const selected = requests.find((item) => item.id === selectedId) ?? requests[0]
   const rollout = selected && workspace.rollouts.find((item) => item.id === selected.rolloutId)
   if (!rollout) return <section className="guide-stage">
-    <StageHeading title="No pause requests yet" description="Run the demo agent on Checkout to gather evidence and request a pause." />
-    <button className="btn btn-primary" onClick={onCurrentRollout}>View Checkout rollout <span aria-hidden="true">→</span></button>
+    <StageHeading title="No pause requests yet" description="Run the agent on Checkout. If enough requests come in and too many fail, the agent will ask you to review a pause." />
+    <button className="btn btn-primary" onClick={onCurrentRollout}>Open Checkout <span aria-hidden="true">→</span></button>
     <GuideFooter {...footer} />
   </section>
 
@@ -210,35 +312,39 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
   const { status } = selected
   const pending = status === 'pending'
   const approved = status === 'approved'
+  const stale = (pending || approved) && !matchesRollout(selected, rollout)
   const expired = approved && Date.parse(selected.grant?.expiresAt) <= Date.now()
   const applied = status === 'applied'
   const retryRecorded = workspace.auditEvents.some((event) => event.requestId === selected.id && event.outcome === 'Already applied')
-  const [title, description] = requestCopy[status]
-  let nextAction = { label: 'View audit log', run: onAudit, disabled: Boolean(busy) }
-  if (pending) nextAction = { label: busy === 'approve' ? 'Saving…' : 'Approve pause', run: () => onDecision(selected, 'approve'), disabled: disabled || !observation }
-  if (approved && !expired) nextAction = { label: busy === 'apply' ? 'Applying…' : 'Run agent apply', run: () => onApply(selected), disabled }
-  if (expired) nextAction = { label: 'Back to Checkout', run: onCurrentRollout, disabled: Boolean(busy) }
-  if (applied && !retryRecorded) nextAction = { label: busy === 'retry' ? 'Checking retry…' : 'Retry agent apply', run: () => onApply(selected, true), disabled }
+  const requestNotice = notice?.requestId === selected.id ? notice : null
+  const pauseResultRef = applied && requestNotice?.tone === 'success' ? resultRef : null
+  const [title, description] = requestCopy[stale ? 'stale' : expired ? 'expired' : status]
+  let nextAction = { label: 'View history', run: onAudit, disabled: Boolean(busy) }
+  if (pending) nextAction = { label: busy === 'approve' ? 'Approving…' : 'Approve pause', run: () => onDecision(selected, 'approve'), disabled: disabled || !observation }
+  if (approved && !expired) nextAction = { label: busy === 'apply' ? 'Pausing…' : 'Run agent to pause', run: () => onApply(selected), disabled }
+  if (expired || stale) nextAction = { label: 'Back to Checkout', run: onCurrentRollout, disabled: Boolean(busy) }
+  if (applied && !retryRecorded) nextAction = { label: busy === 'retry' ? 'Checking approval…' : 'Try pausing again', run: () => onApply(selected, true), disabled }
   return <section className="guide-stage" aria-label="Pause request details">
     <StageHeading title={title} description={description} />
     <div className="work-panel">
-      <div className="panel-summary request-state">
-        <div><span className="subtle-label">Exact rollout</span><span className="mono">{selected.rolloutId}</span></div>
-        <div><span className="subtle-label">Request</span><Status tone={pending || approved ? 'active' : applied ? undefined : 'blocked'}>{expired ? 'Approval expired' : requestLabels[status]}</Status></div>
-        <div><span className="subtle-label">Current rollout</span><strong>{rolloutLabel(rollout.state)} · {rollout.trafficPercent}%</strong></div>
+      <div className="panel-summary">
+        <div><span className="subtle-label">Update ID</span><span className="mono">{selected.rolloutId}</span></div>
+        <div><span className="subtle-label">Pause request</span><Status tone={!stale && !expired && (pending || approved) ? 'active' : applied ? undefined : 'blocked'}>{stale ? 'Out of date' : expired ? 'Expired' : requestLabels[status]}</Status></div>
+        <div><span className="subtle-label">Current update</span><strong>{rolloutLabel(rollout.state)} · {rollout.trafficPercent}% on the new version</strong></div>
       </div>
       <div className="panel-body">
         {pending && (observation
-          ? <Evidence evidence={observation.evidence} />
-          : <p className="notice" data-tone="error">Attached evidence is unavailable. Refresh before deciding.</p>)}
-        {status !== 'rejected' && <ChangePreview traffic={observation?.evidence.trafficPercent ?? rollout.trafficPercent} applied={applied} />}
+          ? <Evidence evidence={observation.evidence} reason={observation.evidence.simulated ? observation.note : null} />
+          : <p className="notice" data-tone="error">The error sample didn’t load. Refresh before you decide.</p>)}
+        {status !== 'rejected' && <ChangePreview traffic={selected.trafficPercent ?? observation?.evidence.trafficPercent ?? rollout.trafficPercent}
+          applied={applied} historical={stale || expired} resultRef={pauseResultRef} />}
       </div>
-      <Feedback notice={notice?.requestId === selected.id ? notice : null} resultRef={resultRef} onCurrentRollout={onCurrentRollout} />
+      <Feedback notice={pauseResultRef ? null : requestNotice} resultRef={resultRef} onCurrentRollout={onCurrentRollout} />
       <div className="panel-footer">
-        {pending && <button className="btn btn-quiet" disabled={disabled} onClick={() => onDecision(selected, 'reject')}>{busy === 'reject' ? 'Saving…' : 'Deny'}</button>}
-        {approved && <p>{expired ? 'Run the agent again to create a new request.' : <>Single-use approval expires at <time dateTime={selected.grant?.expiresAt}>{stamp(selected.grant?.expiresAt)}</time>.</>}</p>}
-        {applied && !retryRecorded && <p>Retry once to see what happens when the agent reuses an approval.</p>}
+        {approved && !stale && !expired && <p>The agent can use this approval once, before <time dateTime={selected.grant?.expiresAt}>{stamp(selected.grant?.expiresAt)}</time>.</p>}
+        {applied && !retryRecorded && <p>Try again to see how the console blocks reuse of the same approval.</p>}
         <button className="btn btn-primary" onClick={nextAction.run} disabled={nextAction.disabled}>{nextAction.label} <span aria-hidden="true">→</span></button>
+        {pending && <button className="btn btn-quiet" disabled={disabled} onClick={() => onDecision(selected, 'reject')}>{busy === 'reject' ? 'Declining…' : 'Decline'}</button>}
       </div>
     </div>
     <GuideFooter {...footer}>
@@ -249,32 +355,64 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
 
 function eventTitle(event) {
   const service = event.target.service
-  if (event.outcome === 'Requested') return `Agent requested a pause for ${service}`
+  if (event.outcome === 'Requested') return `Agent asked to pause ${service}`
   if (event.outcome === 'Approved') return `Reviewer approved the pause for ${service}`
-  if (event.outcome === 'Applied') return `Agent applied the pause to ${service}`
-  if (event.outcome === 'Rejected') return `Reviewer rejected the pause for ${service}`
-  if (event.outcome === 'Already applied') return `Agent retry refused for ${service}`
-  if (event.outcome === 'Observed') return `Agent saved error evidence for ${service}`
-  if (event.outcome === 'Allowed') return `Agent read the ${service} rollout`
-  return `${event.actor.startsWith('reviewer-') ? 'Reviewer action' : 'Agent action'} denied for ${service}`
+  if (event.outcome === 'Applied') return `Agent paused the ${service} update`
+  if (event.outcome === 'Rejected') return `Reviewer declined the pause for ${service}`
+  if (event.outcome === 'Already applied') return `Agent tried to pause ${service} again`
+  if (event.outcome === 'Observed') return `Agent saved the ${service} error sample`
+  if (event.outcome === 'Allowed') return `Agent checked the ${service} update`
+  if (event.tool === 'get_rollout') return `Console blocked the agent from checking ${service}`
+  return `Console blocked a ${event.actor.startsWith('reviewer-') ? 'reviewer' : 'agent'} action for ${service}`
+}
+
+const eventLabels = {
+  Requested: 'Requested', Approved: 'Approved', Applied: 'Paused', Rejected: 'Declined',
+  'Already applied': 'Already paused', Observed: 'Saved', Allowed: 'Read', Denied: 'Blocked',
+}
+
+const eventActions = new Map([
+  ['get_rollout', 'Check the update'],
+  ['add_observation', 'Save the error sample'],
+  ['request_pause', 'Ask for a pause'],
+  ['approve', 'Approve the request'],
+  ['reject', 'Decline the request'],
+  ['apply_pause', 'Pause the update'],
+])
+
+const eventReasons = {
+  'Tool not allowed': 'The agent does not have permission to take this action.',
+  'Target not allowed': 'The agent could not access this update.',
+  'Scoped rollout read': 'The agent had permission to check this update.',
+  'Observation recorded': 'The agent saved the error sample.',
+  'Pause requested': 'The agent asked for a reviewer’s approval.',
+  'Pause approved': 'The reviewer allowed the agent to pause the update.',
+  'Pause rejected': 'The reviewer declined the request.',
+  'Approved pause applied': 'The agent used the approval to pause the update.',
+  'Already applied': 'The same approval can be used only once.',
+  'Approval conflict': 'The agent could not use this approval.',
+  'Approval expired': 'The approval was past its time limit.',
+  'Rollout state conflict': 'The update had changed or was no longer in progress.',
+  'Observation conflict': 'The agent could not use the saved error sample.',
+  'Request conflict': 'The request was no longer ready for a decision.',
 }
 
 export function AuditView({ workspace, onCurrentRollout, footer }) {
-  return <section className="guide-stage" aria-label="Audit log">
-    <StageHeading title="Audit Log" description="Review who requested, approved, and applied the pause. Newest events appear first." />
+  return <section className="guide-stage" aria-label="Demo history">
+    <StageHeading title="Demo history" description="Follow the agent’s actions and the reviewer’s decisions. Open any entry to see why it happened. Newest actions come first." />
     {workspace.auditEvents.length === 0
-      ? <div className="work-panel empty-audit"><h2>No events yet</h2><p>The log records actions once you run the agent.</p><button className="btn btn-primary" onClick={onCurrentRollout}>View Checkout rollout <span aria-hidden="true">→</span></button></div>
-      : <ol className="audit-list work-panel" aria-label="Audit events">
+      ? <div className="work-panel empty-audit"><h2>No activity yet</h2><p>Run the agent on Checkout to see its first actions here.</p><button className="btn btn-primary" onClick={onCurrentRollout}>Open Checkout <span aria-hidden="true">→</span></button></div>
+      : <ol className="audit-list work-panel" aria-label="Demo events">
         {workspace.auditEvents.map((event, index) => ({ event, index })).reverse().map(({ event, index }) => <li className="audit-row" key={`${workspace._id}-${index}`}>
           <time className="mono audit-time" dateTime={event.time} title={new Date(event.time).toLocaleString()}>{stamp(event.time)}</time>
           <details>
-            <summary><span>{eventTitle(event)}</span><Status tone={['Denied', 'Rejected', 'Already applied'].includes(event.outcome) ? 'blocked' : event.outcome === 'Applied' ? 'active' : undefined}>{event.outcome}</Status></summary>
+            <summary><span>{eventTitle(event)}</span><Status tone={['Denied', 'Rejected', 'Already applied'].includes(event.outcome) ? 'blocked' : event.outcome === 'Applied' ? 'active' : undefined}>{eventLabels[event.outcome] ?? event.outcome}</Status></summary>
             <dl className="details-grid">
-              <div><dt>Request</dt><dd className="mono">{event.requestId}</dd></div>
-              <div><dt>Actor</dt><dd className="mono">{event.actor}</dd></div>
-              <div><dt>Action</dt><dd className="mono">{event.tool}</dd></div>
-              <div><dt>Target</dt><dd className="mono">{event.target.rolloutId}</dd></div>
-              <div><dt>Reason</dt><dd>{event.reason}</dd></div>
+              <div><dt>Request ID</dt><dd className="mono">{event.requestId}</dd></div>
+              <div><dt>Who acted</dt><dd className="mono">{event.actor}</dd></div>
+              <div><dt>Action</dt><dd>{eventActions.get(event.tool) ?? event.tool}</dd></div>
+              <div><dt>Update ID</dt><dd className="mono">{event.target.rolloutId}</dd></div>
+              <div><dt>Why it happened</dt><dd>{Object.hasOwn(eventReasons, event.reason) ? eventReasons[event.reason] : event.reason}</dd></div>
             </dl>
           </details>
         </li>)}

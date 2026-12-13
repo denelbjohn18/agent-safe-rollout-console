@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource/geist/latin-400.css'
 import '@fontsource/geist/latin-500.css'
 import '@fontsource/geist/latin-600.css'
 import '@fontsource/geist-mono/latin-400.css'
 import { reviewerApi } from './api.js'
+import { AGENT_LOADING_DURATION } from './AgentMascot.jsx'
 import './styles.css'
 import Brand from './Brand.jsx'
 import Landing from './Landing.jsx'
 import { ApprovalsView, AuditView, GuideNav, RolloutsView } from './Walkthrough.jsx'
+import { DEFAULT_CHECKOUT_SAMPLE } from '../shared/checkout-simulation.js'
 
 const tabs = ['rollouts', 'approvals', 'audit']
 
@@ -18,7 +20,10 @@ function focusStage() {
 
 function locationSelection() {
   const [tab, requestId] = window.location.hash.slice(1).split('/')
-  return { tab: tabs.includes(tab) ? tab : 'rollouts', requestId: requestId && /^[A-Za-z0-9_-]{1,128}$/.test(requestId) ? requestId : null }
+  return {
+    tab: tab ? (tabs.includes(tab) ? tab : 'rollouts') : 'home',
+    requestId: requestId && /^[A-Za-z0-9_-]{1,128}$/.test(requestId) ? requestId : null,
+  }
 }
 
 function App() {
@@ -36,21 +41,34 @@ function App() {
   const [needsReconcile, setNeedsReconcile] = useState(false)
   const [updatedAt, setUpdatedAt] = useState(null)
   const [demoResults, setDemoResults] = useState([])
+  const [demoWorkspace, setDemoWorkspace] = useState(null)
+  const [sample, setSample] = useState(DEFAULT_CHECKOUT_SAMPLE)
   const [notice, setNotice] = useState(null)
   const [resetConfirm, setResetConfirm] = useState(false)
   const workspaceRef = useRef(null)
+  const demoDestination = useRef(window.history.state?.demoDestination ?? null)
   const busyRef = useRef(false)
   const readSequence = useRef(0)
   const readController = useRef(null)
   const mounted = useRef(true)
   const resultRef = useRef(null)
   const resetButtonRef = useRef(null)
+  const visibleWorkspace = demoWorkspace ?? workspace
+  const shownRequest = visibleWorkspace?.pauseRequests.find((item) => item.id === selectedRequestId) ?? visibleWorkspace?.pauseRequests.at(-1)
+  const workspaceId = workspace?._id
+  const shownRequestId = shownRequest?.id
 
   const navigate = useCallback((nextTab, requestId, { replace = false } = {}) => {
+    const goingHome = nextTab === 'home'
     setTab(nextTab)
     if (requestId !== undefined) setSelectedRequestId(requestId)
-    const hash = `#${nextTab}${nextTab === 'approvals' && requestId ? `/${requestId}` : ''}`
-    if (window.location.hash !== hash) window.history[replace ? 'replaceState' : 'pushState'](null, '', hash)
+    if (goingHome) setResetConfirm(false)
+    const hash = goingHome ? '' : `#${nextTab}${nextTab === 'approvals' && requestId ? `/${requestId}` : ''}`
+    if (window.location.hash !== hash) {
+      const url = hash || window.location.pathname + window.location.search
+      const state = goingHome ? { demoDestination: demoDestination.current } : null
+      window.history[replace ? 'replaceState' : 'pushState'](state, '', url)
+    }
     focusStage()
   }, [])
 
@@ -59,22 +77,33 @@ function App() {
       const next = locationSelection()
       setTab(next.tab)
       setSelectedRequestId(next.requestId)
+      if (next.tab === 'home') setResetConfirm(false)
       focusStage()
     }
     window.addEventListener('hashchange', updateLocation)
     return () => window.removeEventListener('hashchange', updateLocation)
   }, [])
 
-  const acceptWorkspace = useCallback((next, fresh = false) => {
+  useLayoutEffect(() => {
+    if (auth === 'ready' && tab !== 'home') {
+      const requestId = tab === 'approvals' ? shownRequestId ?? null : undefined
+      demoDestination.current = { workspaceId, tab, requestId }
+    }
+  }, [auth, tab, workspaceId, shownRequestId])
+
+  const acceptWorkspace = useCallback((next, { fresh = false, enterDemo = false } = {}) => {
     if (!next || !['rollouts', 'observations', 'pauseRequests', 'auditEvents'].every((field) => Array.isArray(next[field]))) {
       throw new Error('Invalid workspace response')
     }
     if (fresh || (workspaceRef.current && workspaceRef.current._id !== next._id)) {
+      demoDestination.current = null
       setSelectedRequestId(null)
       setDemoResults([])
+      setSample(DEFAULT_CHECKOUT_SAMPLE)
       setNotice(null)
       setResetConfirm(false)
-      navigate('rollouts', null, { replace: true })
+      const atHome = locationSelection().tab === 'home'
+      if (enterDemo || !atHome) navigate('rollouts', null, { replace: !atHome })
     }
     workspaceRef.current = next
     setWorkspace(next)
@@ -86,6 +115,7 @@ function App() {
 
   const signedOut = useCallback(() => {
     workspaceRef.current = null
+    demoDestination.current = null
     setWorkspace(null)
     setAuth('signed-out')
     setSelectedRequestId(null)
@@ -113,7 +143,7 @@ function App() {
         if (workspaceRef.current) setAuthMessage('Your session ended. Sign in to start a fresh run.')
         signedOut()
       } else {
-        setRefreshError('Refresh failed. The last confirmed data is still shown. Refresh to reconnect before taking another action.')
+        setRefreshError('We couldn’t refresh the demo. You’re seeing the last saved information. Refresh before making another change.')
         setNeedsReconcile(true)
         if (!workspaceRef.current) setAuth('unavailable')
       }
@@ -137,10 +167,8 @@ function App() {
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', onVisible) }
   }, [auth, refresh])
 
-  useEffect(() => {
-    if (!notice?.focus) return
-    const frame = requestAnimationFrame(() => resultRef.current?.focus({ preventScroll: true }))
-    return () => cancelAnimationFrame(frame)
+  useLayoutEffect(() => {
+    if (notice?.focus) resultRef.current?.focus({ preventScroll: true })
   }, [notice])
 
   function beginAction(name) {
@@ -170,19 +198,25 @@ function App() {
     setWorkspace(next)
   }
 
+  function trafficFor(requestId) {
+    const current = workspaceRef.current
+    return current.pauseRequests.find((request) => request.id === requestId)?.trafficPercent
+      ?? current.rollouts.find((rollout) => rollout.service === 'Checkout').trafficPercent
+  }
+
   async function signIn(event) {
     event.preventDefault()
     if (!beginAction('signin')) return
     setSignInError('')
     try {
       const body = await reviewerApi('/sign-in', { method: 'POST', body: { accessCode } })
-      acceptWorkspace(body.workspace, true)
+      acceptWorkspace(body.workspace, { fresh: true, enterDemo: true })
       setAccessCode('')
       setAuthMessage('')
     } catch (error) {
       setSignInError(error.status === 401 ? 'That access code was not accepted.' : error.status === 429
         ? 'Too many sign-in attempts. Please try again later.' : error.status === 403
-          ? 'Sign-in is unavailable from this address. Open the configured app address.'
+          ? 'Sign-in is unavailable from this address. Open the demo from its original link.'
           : 'Sign-in could not be completed. Please try again.')
     } finally {
       busyRef.current = false
@@ -192,13 +226,16 @@ function App() {
 
   async function mutate(name, path, input, successMessage, { requestId, onSuccess, focus = false } = {}) {
     if (needsReconcile || !beginAction(name)) return
+    const runningDemo = name === 'demo'
+    const demoStartedAt = runningDemo ? performance.now() : 0
+    if (runningDemo) setDemoWorkspace(workspaceRef.current)
     let message = successMessage
     let tone = 'success'
     let showCurrent = false
     let uncertain = false
     try {
       const body = await reviewerApi(path, { method: 'POST', body: input })
-      if (body.workspace) acceptWorkspace(body.workspace, true)
+      if (body.workspace) acceptWorkspace(body.workspace, { fresh: true })
       else mergeConfirmed(body)
       onSuccess?.(body)
     } catch (error) {
@@ -208,35 +245,41 @@ function App() {
         signedOut()
         setAuthMessage('Your session ended. Sign in to start a fresh run.')
       } else if (error.status === 409 && error.body?.error === 'Already applied') {
-        message = 'Already applied. The retry was refused; Checkout remains paused at 10%.'
+        message = `This approval was already used. Checkout is still paused at ${trafficFor(requestId)}%.`
         tone = 'info'
       } else if (error.status === 409) {
         message = error.body?.error === 'Approval expired'
-          ? 'This approval expired. Return to Checkout and run the agent to request a new pause.'
-          : 'The request or rollout changed. Review the current state before trying again.'
+          ? 'This approval expired. Go to Checkout and run the agent to ask for a new pause.'
+          : 'The request or update changed. Check the current state before trying again.'
         showCurrent = true
       } else if (error.status === 403) {
-        message = 'This action was refused. Refresh and check that you are using the configured app address.'
+        message = 'This action is unavailable from this address. Open the demo from its original link and try again.'
       } else {
-        message = 'The action could not be confirmed.'
+        message = 'We couldn’t confirm that action.'
         uncertain = true
         setNeedsReconcile(true)
       }
     }
     const reconciled = workspaceRef.current ? await refresh({ allowBusy: true }) : null
-    if (reconciled && uncertain) message = 'The action’s response was interrupted. The current workspace is now refreshed; review its state before retrying.'
+    if (reconciled && uncertain) message = 'The response was interrupted. The demo is up to date. Check what happened before trying again.'
     if (!reconciled && workspaceRef.current) {
-      message += ' Refresh before taking another action.'
+      message += ' Refresh before making another change.'
       setNeedsReconcile(true)
     }
+    if (runningDemo && tone === 'success' && reconciled && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const remaining = AGENT_LOADING_DURATION - (performance.now() - demoStartedAt)
+      if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining))
+    }
     busyRef.current = false
+    if (!mounted.current) return
+    if (runningDemo) setDemoWorkspace(null)
     setBusy('')
     if (workspaceRef.current) setNotice({ scope: name === 'demo' ? 'demo' : name === 'reset' ? 'reset' : 'request',
       requestId, message, tone, showCurrent, focus, sequence: Date.now() })
   }
 
-  function runDemo() {
-    mutate('demo', '/demo/run', {}, 'Pause request saved.', {
+  function runDemo(trafficPercent) {
+    mutate('demo', '/demo/run', { ...sample, trafficPercent }, 'The agent saved the sample.', {
       focus: true,
       onSuccess: (body) => {
         setDemoResults(body.results)
@@ -248,32 +291,44 @@ function App() {
 
   function decide(request, decision) {
     mutate(decision, `/requests/${encodeURIComponent(request.id)}/decision`, { decision, rolloutRevision: request.rolloutRevision },
-      decision === 'approve' ? 'Approved · waiting for agent. Checkout is still rolling at 10%.' : 'Request rejected. Checkout continues at its current traffic share.',
+      decision === 'approve' ? 'You approved the pause. The update is still in progress.' : 'You declined the request. The update will continue.',
       { requestId: request.id, focus: true })
   }
 
   function apply(request, retry = false) {
-    mutate(retry ? 'retry' : 'apply', '/demo/apply', { requestId: request.id }, 'Applied. Checkout is paused at 10%.',
+    mutate(retry ? 'retry' : 'apply', '/demo/apply', { requestId: request.id }, `The agent paused the update. The new version still serves ${trafficFor(request.id)}% of requests.`,
       { requestId: request.id, focus: true })
   }
 
+  function continueDemo() {
+    const destination = demoDestination.current
+    const current = workspaceRef.current
+    if (destination && current?._id === destination.workspaceId && tabs.includes(destination.tab)
+      && (!destination.requestId || current.pauseRequests.some((item) => item.id === destination.requestId))) {
+      navigate(destination.tab, destination.requestId)
+    } else {
+      navigate('rollouts', null)
+    }
+  }
+
+  const goHome = () => navigate('home')
   const currentRollout = () => navigate('rollouts')
   const disabled = Boolean(busy) || needsReconcile
   const refreshButton = <button className="btn btn-quiet" disabled={Boolean(busy) || refreshing} onClick={() => refresh()}>
     {refreshing ? 'Refreshing…' : 'Refresh'}
   </button>
 
-  if (auth !== 'ready') return <Landing checking={auth === 'checking' || refreshing} unavailable={auth === 'unavailable'} onReconnect={() => refresh()}
+  if (tab === 'home' || auth !== 'ready') return <Landing signedIn={auth === 'ready'} onContinue={continueDemo} onHome={goHome}
+    checking={auth === 'checking' || (auth !== 'ready' && refreshing)} unavailable={auth === 'unavailable'} onReconnect={() => refresh()}
     accessCode={accessCode} onAccessCodeChange={setAccessCode}
     onSubmit={signIn} busy={busy} signInError={signInError} authMessage={authMessage} />
 
-  const shownRequest = workspace.pauseRequests.find((item) => item.id === selectedRequestId) ?? workspace.pauseRequests.at(-1)
   const footer = { updatedAt, refreshButton: !refreshError && refreshButton, notice: notice?.scope === 'reset' ? notice : null }
   return <div className="console-shell">
     <a className="skip-link" href="#walkthrough" onClick={(event) => { event.preventDefault(); focusStage() }}>Skip to demo</a>
     <header className="console-header">
       <div className="console-header-inner">
-        <Brand className="console-brand" />
+        <Brand className="console-brand" onHome={goHome} />
         <button className="btn btn-quiet" ref={resetButtonRef} disabled={disabled}
           aria-expanded={resetConfirm} onClick={() => setResetConfirm(!resetConfirm)}>Reset demo</button>
       </div>
@@ -281,20 +336,21 @@ function App() {
     <div className="guide-shell">
       <GuideNav tab={tab} requestStatus={shownRequest?.status} requestId={shownRequest?.id} onNavigate={navigate} busy={Boolean(busy)} />
       {resetConfirm && <section className="reset-confirm" aria-label="Reset confirmation">
-        <div><h2>Start a fresh demo run?</h2><p>Reset creates a new workspace for your session.</p></div>
+        <div><h2>Start a fresh demo?</h2><p>This starts over with the new version serving 10% of Checkout requests.</p></div>
         <div className="reset-actions">
           <button className="btn btn-quiet" disabled={Boolean(busy)} onClick={() => { setResetConfirm(false); resetButtonRef.current?.focus() }}>Cancel</button>
-          <button className="btn btn-secondary" disabled={disabled} onClick={() => mutate('reset', '/reset', {}, 'Fresh workspace ready. Checkout is rolling at 10%.', { onSuccess: () => setResetConfirm(false) })}>{busy === 'reset' ? 'Resetting…' : 'Confirm reset'}</button>
+          <button className="btn btn-secondary" disabled={disabled} onClick={() => mutate('reset', '/reset', {}, 'New demo ready. The new version is serving 10% of requests.', { onSuccess: () => setResetConfirm(false) })}>{busy === 'reset' ? 'Resetting…' : 'Confirm reset'}</button>
         </div>
       </section>}
       {refreshError && <div className="notice connection-notice" data-tone="error" role="alert"><p>{refreshError}</p>{refreshButton}</div>}
       <main id="walkthrough" className="guide-content">
-        {tab === 'rollouts' && <RolloutsView workspace={workspace} onReview={(id) => navigate('approvals', id)} onRun={runDemo}
+        {tab === 'rollouts' && <RolloutsView workspace={visibleWorkspace} sample={sample} onSampleChange={setSample}
+          onReview={(id) => navigate('approvals', id)} onRun={runDemo}
           disabled={disabled} busy={busy} results={demoResults} notice={notice?.scope === 'demo' ? notice : null} resultRef={resultRef} footer={footer} />}
-        {tab === 'approvals' && <ApprovalsView workspace={workspace} selectedId={shownRequest?.id} onSelect={(id) => navigate('approvals', id)}
+        {tab === 'approvals' && <ApprovalsView workspace={visibleWorkspace} selectedId={shownRequest?.id} onSelect={(id) => navigate('approvals', id)}
           onDecision={decide} onApply={apply} onAudit={() => navigate('audit')} onCurrentRollout={currentRollout}
           disabled={disabled} busy={busy} notice={notice?.scope === 'request' ? notice : null} resultRef={resultRef} footer={footer} />}
-        {tab === 'audit' && <AuditView workspace={workspace} onCurrentRollout={currentRollout} footer={footer} />}
+        {tab === 'audit' && <AuditView workspace={visibleWorkspace} onCurrentRollout={currentRollout} footer={footer} />}
       </main>
     </div>
   </div>

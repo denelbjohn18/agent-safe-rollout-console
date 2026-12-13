@@ -7,3 +7,12 @@ dist/
 test-results/
 playwright-report/
 .vercel
+
+# Local planning and development notes
+/APP_FLOW.md
+/BUILD_PLAN.md
+/DEPLOYMENT.md
+/PRD.md
+/README.md
+/TECH_SPEC.md
+/UI_BRIEF.md

@@ -29,7 +29,7 @@ async function signIn(page, landingScreenshot) {
 }
 
 function homeHeading(page) {
-  return page.getByRole('heading', { level: 1, name: 'Your agent spots release errors in real time and asks you to approve a pause.', exact: true })
+  return page.getByRole('heading', { level: 1, name: 'Your agent spots simulated release errors and asks you to approve a pause.', exact: true })
 }
 
 function homeLink(page) {

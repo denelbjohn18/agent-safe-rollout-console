@@ -4,3 +4,11 @@
 /dist/
 /test-results/
 /playwright-report/
+/docs/
+/APP_FLOW.md
+/BUILD_PLAN.md
+/DEPLOYMENT.md
+/PRD.md
+/README.md
+/TECH_SPEC.md
+/UI_BRIEF.md

@@ -21,7 +21,7 @@ export default function Landing({ signedIn, onContinue, onHome, checking, unavai
 
     <main className="landing-main">
       <section className="landing-intro" aria-labelledby="landing-title">
-        <h1 id="landing-title" data-stage-heading tabIndex={-1}>Your agent spots release errors <span>in real time</span> and asks you to approve a pause.</h1>
+        <h1 id="landing-title" data-stage-heading tabIndex={-1}>Your agent spots <span>simulated release errors</span> and asks you to approve a pause.</h1>
         <p>You’re on call for Checkout. A new version has reached its first customers, and failed requests are climbing. You need to decide whether the update should reach more people.</p>
         <p>The Agent-Safe Rollout Console shows the agent’s pause request, the numbers behind it, and what a pause would change. You approve or decline. The agent can pause the update only with your approval, and History records what happened.</p>
       </section>

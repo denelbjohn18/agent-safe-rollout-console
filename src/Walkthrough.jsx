@@ -8,7 +8,7 @@ const rolloutLabel = (state) => state === 'paused' ? 'Paused' : state === 'rolli
 const requestLabels = { pending: 'Waiting for review', approved: 'Approved', applied: 'Applied', rejected: 'Declined' }
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const requestCountFormat = new Intl.NumberFormat()
-const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : '—'
+const stamp = (value) => value && Number.isFinite(new Date(value).getTime()) ? timeFormat.format(new Date(value)) : 'Unavailable'
 const recommendationLabels = {
   collect_more_data: 'Wait for more requests',
   continue: 'Keep updating',

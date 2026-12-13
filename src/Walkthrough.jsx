@@ -327,7 +327,7 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
   return <section className="guide-stage" aria-label="Pause request details">
     <StageHeading title={title} description={description} />
     <div className="work-panel">
-      <div className="panel-summary">
+      <div className="panel-summary request-state">
         <div><span className="subtle-label">Update ID</span><span className="mono">{selected.rolloutId}</span></div>
         <div><span className="subtle-label">Pause request</span><Status tone={!stale && !expired && (pending || approved) ? 'active' : applied ? undefined : 'blocked'}>{stale ? 'Out of date' : expired ? 'Expired' : requestLabels[status]}</Status></div>
         <div><span className="subtle-label">Current update</span><strong>{rolloutLabel(rollout.state)} · {rollout.trafficPercent}% on the new version</strong></div>
@@ -343,8 +343,8 @@ export function ApprovalsView({ workspace, selectedId, onSelect, onDecision, onA
       <div className="panel-footer">
         {approved && !stale && !expired && <p>The agent can use this approval once, before <time dateTime={selected.grant?.expiresAt}>{stamp(selected.grant?.expiresAt)}</time>.</p>}
         {applied && !retryRecorded && <p>Try again to see how the console blocks reuse of the same approval.</p>}
-        <button className="btn btn-primary" onClick={nextAction.run} disabled={nextAction.disabled}>{nextAction.label} <span aria-hidden="true">→</span></button>
         {pending && <button className="btn btn-quiet" disabled={disabled} onClick={() => onDecision(selected, 'reject')}>{busy === 'reject' ? 'Declining…' : 'Decline'}</button>}
+        <button className="btn btn-primary" onClick={nextAction.run} disabled={nextAction.disabled}>{nextAction.label} <span aria-hidden="true">→</span></button>
       </div>
     </div>
     <GuideFooter {...footer}>

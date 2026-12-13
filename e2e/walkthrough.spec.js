@@ -219,18 +219,54 @@ async function expectLaptopGuideFrame(page, ...elements) {
   const stepOffsets = await page.locator('.guide-nav ol > li').evaluateAll((steps) =>
     steps.map((step, index) => Math.abs(step.getBoundingClientRect().left - window.innerWidth * index / steps.length)))
   expect(Math.max(...stepOffsets)).toBeLessThanOrEqual(1)
+  await expect(page.locator('.guide-nav [aria-current] .step-index')).toHaveCSS('border-top-width', '1px')
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1)
+}
+
+async function expectMetadataGrid(summary, count) {
+  await expect(summary).toHaveCSS('display', 'grid')
+  const cells = summary.locator(':scope > div')
+  await expect(cells).toHaveCount(count)
+  await expect(cells.nth(1)).toHaveCSS('border-left-width', '1px')
+  const labelAndValue = await cells.evaluateAll((items) => items.map(({ children: [label, value] }) => ({
+    labelBottom: label.getBoundingClientRect().bottom,
+    valueTop: value.getBoundingClientRect().top,
+    leftOffset: value.getBoundingClientRect().left - label.getBoundingClientRect().left,
+  })))
+  for (const { labelBottom, valueTop, leftOffset } of labelAndValue) {
+    expect(valueTop).toBeGreaterThanOrEqual(labelBottom)
+    expect(Math.abs(leftOffset)).toBeLessThanOrEqual(1)
+  }
+}
+
+async function expectActionBand(action) {
+  const band = action.locator('..')
+  await expectViewportEdges(band)
+  await expect(band).toHaveCSS('border-top-width', '1px')
+  await expect.poll(() => band.evaluate((element) => {
+    const footer = element.closest('.guide-stage').querySelector('.guide-footer')
+    return Math.abs(footer.getBoundingClientRect().top - element.getBoundingClientRect().bottom)
+  })).toBeLessThanOrEqual(1)
+  const rightInset = await action.evaluate((element) =>
+    window.innerWidth - element.getBoundingClientRect().right)
+  expect(rightInset).toBeGreaterThan(0)
+  expect(rightInset).toBeLessThanOrEqual(28)
 }
 
 async function expectPauseHierarchy(page, comparison, action) {
   await expectLaptopGuideFrame(page, comparison, action)
-  const comparisonBox = await comparison.boundingBox()
+  const grid = comparison.locator('.change-grid')
+  await expect(grid).toHaveCSS('display', 'grid')
+  await expect(grid).toHaveCSS('border-top-width', '1px')
+  const [beforeWidth, afterWidth] = await grid.locator(':scope > div').evaluateAll((cells) =>
+    cells.map((cell) => cell.getBoundingClientRect().width))
+  expect(Math.abs(beforeWidth - afterWidth)).toBeLessThanOrEqual(1)
+  const gridBox = await grid.boundingBox()
   const actionBox = await action.boundingBox()
-  expect(comparisonBox.height).toBeLessThan(200)
-  expect(Math.abs(actionBox.x - comparisonBox.x)).toBeLessThan(32)
-  const distanceToAction = actionBox.y - (comparisonBox.y + comparisonBox.height)
-  expect(distanceToAction).toBeGreaterThanOrEqual(0)
-  expect(distanceToAction).toBeLessThan(120)
+  const viewport = page.viewportSize()
+  expect(Math.max(gridBox.x, viewport.width - gridBox.x - gridBox.width)).toBeLessThanOrEqual(28)
+  expect(actionBox.y).toBeGreaterThanOrEqual(gridBox.y + gridBox.height)
+  await expectActionBand(action)
 }
 
 test('reviewer completes the persisted walkthrough at 1280×600', async ({ page }) => {
@@ -252,7 +288,11 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   await expect(rolloutDetails.getByText('Rolling out', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('10%', { exact: true })).toBeVisible()
   await expect(rolloutDetails.getByText('Passed', { exact: true }).filter({ visible: true })).toBeVisible()
-  await expectLaptopGuideFrame(page, traffic, errorRate, requestCount, page.getByRole('button', { name: 'Run demo agent', exact: true }))
+  const runAgent = page.getByRole('button', { name: 'Run demo agent', exact: true })
+  await expectLaptopGuideFrame(page, traffic, errorRate, requestCount, runAgent)
+  await expectMetadataGrid(rolloutDetails.locator('.panel-summary'), 3)
+  await expect(rolloutDetails.locator('.simulation-controls')).toHaveCSS('border-top-width', '1px')
+  await expectActionBand(runAgent)
   const seeded = await workspace(page)
   expect(checkout(seeded)).toMatchObject({ state: 'rolling', trafficPercent: 10, revision: 1, ci: { verdict: 'passed' } })
   await page.screenshot({ path: test.info().outputPath('rollouts.png'), fullPage: true })
@@ -299,7 +339,12 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   const preview = page.getByRole('region', { name: 'Change preview' })
   await expect(preview).toContainText('Updating at 25%')
   await expect(preview).toContainText('Paused at 25%')
-  await expectLaptopGuideFrame(page, evidence, preview, approve)
+  await expectLaptopStage(page, evidence)
+  await expectPauseHierarchy(page, preview, approve)
+  await expectMetadataGrid(page.locator('.panel-summary'), 3)
+  const evidenceGrid = evidence.locator('.evidence-grid')
+  await expect(evidenceGrid).toHaveCSS('border-top-width', '1px')
+  await expect(evidenceGrid.locator('.metric').last()).toHaveCSS('border-left-width', '1px')
   const requestId = page.getByText(selected.id, { exact: true })
   await expect(requestId).toBeHidden()
   await requestDetails(page).click()
@@ -342,6 +387,8 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   const outcomes = page.getByRole('list', { name: 'Agent actions', exact: true })
   const pauseDetails = page.getByRole('button', { name: 'View pause details', exact: true })
   await expectLaptopGuideFrame(page, outcomes, pauseDetails)
+  await expectMetadataGrid(rolloutDetails.locator('.panel-summary'), 4)
+  await expect(outcomes).toHaveCSS('border-top-width', '1px')
   await expect.poll(() => outcomes.evaluate((list) => {
     const { left, right } = list.getBoundingClientRect()
     return Math.max(left, window.innerWidth - right)
@@ -360,6 +407,15 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   await viewAudit.click()
   const audit = page.getByRole('list', { name: 'Demo events' })
   await expectLaptopGuideFrame(page, audit.getByRole('listitem').last())
+  const auditRows = audit.getByRole('listitem')
+  await expect(auditRows.nth(1)).toHaveCSS('border-top-width', '1px')
+  const eventColumns = await auditRows.evaluateAll((rows) => rows.map((row) => [
+    row.querySelector('time').getBoundingClientRect().left,
+    row.querySelector('summary').getBoundingClientRect().left,
+    row.querySelector('summary .state-label').getBoundingClientRect().right,
+  ]))
+  expect(eventColumns[0][1]).toBeGreaterThan(eventColumns[0][0])
+  for (const columns of eventColumns.slice(1)) expect(columns).toEqual(eventColumns[0])
   for (const outcome of ['Requested', 'Approved', 'Paused', 'Already paused', 'Blocked']) {
     const rows = audit.getByRole('listitem').filter({ has: page.getByText(outcome, { exact: true }) })
     await expect(rows).toHaveCount(1)

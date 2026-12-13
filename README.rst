@@ -7,12 +7,12 @@ reviewer make that decision for a simulated Checkout rollout. The agent can
 collect evidence and ask for a pause. Only a reviewer can approve it.
 
 `Open the hosted demo <https://agent-safe-rollout-console.vercel.app/>`_
-and sign in with the access code shared separately.
+and select **Try the demo** to open your own Checkout workspace.
 
 Two-minute walkthrough
 ----------------------
 
-1. Select **Try the demo** and sign in. Checkout starts with 10% of requests
+1. Select **Try the demo**. Checkout starts with 10% of requests
    on the new version. The seeded CI check has passed.
 2. Set the share on the new version to **25%**, the new-version error rate
    to **5.2%**, and the request count to **1,000**. The preview says
@@ -77,7 +77,7 @@ Use Node.js 22.12 or newer and Docker with Compose. The repository pins Node
    npm ci
    docker compose up -d --wait
 
-Set ``DEMO_ACCESS_CODE`` and ``SESSION_SECRET`` to separate values in ``.env``.
+Set ``SESSION_SECRET`` in ``.env``.
 Use a generated signing key such as the output of ``openssl rand -hex 32``.
 Leave ``APP_ORIGIN`` at ``http://127.0.0.1:5173`` for Vite. Keep secrets in the
 ignored environment file.
@@ -86,8 +86,8 @@ ignored environment file.
 
    npm run dev
 
-Open `the local console <http://127.0.0.1:5173/>`_ and enter your
-``DEMO_ACCESS_CODE``. Sign-in seeds the browser workspace. Vite proxies
+Open `the local console <http://127.0.0.1:5173/>`_ and select **Try the demo**
+to start a reviewer session and seed its workspace. Vite proxies
 ``/api`` to Express on port 3001, with MongoDB listening on port 27018.
 
 To serve a production build locally, stop the dev server, set
@@ -149,5 +149,5 @@ Demo limits
 
 Metrics, CI, and deployment state are simulated. Reviewer sessions and demo
 workspaces expire after 24 hours. Reset starts a fresh workspace and retains
-the old records. Expired data needs separate cleanup. The sign-in throttle
+the old records. Expired data needs separate cleanup. The session creation throttle
 is held in memory per server instance. Browser automation targets Chromium.

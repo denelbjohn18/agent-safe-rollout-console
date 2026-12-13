@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { MongoClient } from 'mongodb'
 import { createApp } from '../server/app.js'
 
@@ -13,7 +14,11 @@ const productionOrigin = process.env.VERCEL_ENV === 'production' && productionDo
 export default createApp(client.db(), {
   agentToken: process.env.AGENT_TOKEN,
   workspaceId: process.env.AGENT_WORKSPACE_ID,
-  demoAccessCode: process.env.DEMO_ACCESS_CODE,
   sessionSecret: process.env.SESSION_SECRET,
   appOrigin: process.env.APP_ORIGIN || productionOrigin,
+  provisioningClientIp(request) {
+    // Vercel supplies the public client IP. Local Express uses the socket address.
+    const ip = request.get('x-vercel-forwarded-for') ?? ''
+    return isIP(ip) ? ip : request.ip
+  },
 })

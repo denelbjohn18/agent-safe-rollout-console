@@ -11,11 +11,10 @@ import { MongoClient } from 'mongodb'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
 const databaseName = `rollout_production_check_${randomUUID().replaceAll('-', '')}`
-const accessCode = randomBytes(32).toString('hex')
 const sessionSecret = randomBytes(32).toString('hex')
+const agentToken = process.env.AGENT_TOKEN || randomBytes(32).toString('hex')
 const appOrigin = 'https://local-render-check.example'
-const secrets = [accessCode, sessionSecret, process.env.AGENT_TOKEN, process.env.DEMO_ACCESS_CODE,
-  process.env.SESSION_SECRET].filter(Boolean)
+const secrets = [sessionSecret, agentToken, process.env.SESSION_SECRET].filter(Boolean)
 const interrupted = new AbortController()
 let client
 let database
@@ -122,13 +121,15 @@ try {
   connected = true
   const port = await freePort()
   baseUrl = `http://127.0.0.1:${port}`
+  const childEnvironment = { ...process.env }
+  delete childEnvironment.DEMO_ACCESS_CODE
   child = spawn(process.execPath, ['server/index.js'], {
     cwd: projectRoot,
     env: {
-      ...process.env,
+      ...childEnvironment,
       NODE_ENV: 'production', PORT: String(port), BIND_HOST: '127.0.0.1',
       MONGODB_URI: mongoUri, AGENT_WORKSPACE_ID: 'unused-production-check', AGENT_TOKEN: '',
-      DEMO_ACCESS_CODE: accessCode, SESSION_SECRET: sessionSecret, APP_ORIGIN: appOrigin,
+      SESSION_SECRET: sessionSecret, APP_ORIGIN: appOrigin,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -156,23 +157,23 @@ try {
 
   const agent = await request('/api/agent/tools', {
     body: { tool: 'get_rollout', service: 'Checkout', rolloutId: 'checkout-r42' },
-    authorization: `Bearer ${process.env.AGENT_TOKEN || accessCode}`,
+    authorization: `Bearer ${agentToken}`,
   })
   assert.equal(agent.status, 401, 'An empty production AGENT_TOKEN must disable direct bearer-agent access.')
-  const deniedSignIn = await request('/api/reviewer/sign-in', {
-    body: { accessCode }, origin: 'https://other-origin.example',
+  const deniedStart = await request('/api/reviewer/sign-in', {
+    body: {}, origin: 'https://other-origin.example',
   })
-  assert.equal(deniedSignIn.status, 403, 'Sign-in from another origin must be refused.')
+  assert.equal(deniedStart.status, 403, 'Starting a demo from another origin must be refused.')
 
-  const signedIn = await request('/api/reviewer/sign-in', { body: { accessCode } })
-  assert.equal(signedIn.status, 200, 'The configured reviewer must be able to sign in.')
-  assert.ok(signedIn.cookie && signedIn.setCookie, 'Sign-in must set a session cookie.')
+  const signedIn = await request('/api/reviewer/sign-in', { body: {} })
+  assert.equal(signedIn.status, 200, 'The reviewer must be able to start the demo without a code.')
+  assert.ok(signedIn.cookie && signedIn.setCookie, 'Starting the demo must set a session cookie.')
   for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/api/reviewer']) {
     assert.ok(signedIn.setCookie.split(';').map((part) => part.trim()).includes(flag),
       `The HTTPS-origin session cookie must include ${flag}.`)
   }
   const workspaceId = signedIn.body.workspace?._id
-  assert.ok(typeof workspaceId === 'string', 'Sign-in must return its isolated workspace.')
+  assert.ok(typeof workspaceId === 'string', 'Starting the demo must return its isolated workspace.')
   const workspaces = database.collection('workspaces')
   const original = await workspaces.findOne({ _id: workspaceId })
   assert.ok(original, 'The reviewer workspace must persist in the generated test database.')

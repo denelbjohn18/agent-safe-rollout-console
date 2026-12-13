@@ -7,6 +7,9 @@ import { agentActor, executeAgentTool } from './agent-tools.js'
 const sessionLifetime = 24 * 60 * 60 * 1000
 const cookieName = 'rollout_session'
 const cookiePath = '/api/reviewer'
+const workspaceLimit = 30
+const workspaceLimitWindow = 15 * 60 * 1000
+const trackedClientLimit = 1000
 
 function exactObject(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -28,7 +31,9 @@ function confirmed(result) {
   return result.acknowledged === true && result.matchedCount === 1 && result.modifiedCount === 1
 }
 
-export function installReviewerRoutes(app, database, { demoAccessCode = '', sessionSecret = '', appOrigin = '' } = {}) {
+export function installReviewerRoutes(app, database, {
+  sessionSecret = '', appOrigin = '', provisioningClientIp = (request) => request.ip,
+} = {}) {
   const router = express.Router()
   const json = express.json({ limit: '8kb' })
   let originValid = false
@@ -36,10 +41,9 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
     const configured = new URL(appOrigin)
     originValid = ['http:', 'https:'].includes(configured.protocol) && configured.origin === appOrigin
   } catch { /* Missing or malformed configuration keeps reviewer routes unavailable. */ }
-  const configured = typeof demoAccessCode === 'string' && Boolean(demoAccessCode.trim())
-    && typeof sessionSecret === 'string' && Boolean(sessionSecret.trim()) && originValid
+  const configured = typeof sessionSecret === 'string' && Boolean(sessionSecret.trim()) && originValid
   const secure = typeof appOrigin === 'string' && appOrigin.startsWith('https:')
-  const badSignIns = new Map()
+  const provisioning = new Map()
 
   const unavailable = (response) => response.status(503).json({ error: 'Reviewer service unavailable' })
   const invalid = (response) => response.status(400).json({ error: 'Invalid input' })
@@ -85,39 +89,29 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
     }
   }
 
-  function signInThrottle(request, response, next) {
+  // Reserve after parsing so a queued request cannot skip the limit, and before provisioning starts.
+  function reserveWorkspace(request, response, next) {
+    if (!exactObject(request.body, [])) return invalid(response)
+
     const now = Date.now()
-    for (const [ip, entry] of badSignIns) {
-      if (entry.expiresAt <= now) badSignIns.delete(ip)
+    for (const [ip, entry] of provisioning) {
+      if (entry.expiresAt <= now) provisioning.delete(ip)
     }
-    const entry = badSignIns.get(request.ip)
-    if (entry?.count >= 5) {
+    const clientIp = provisioningClientIp(request)
+    const entry = provisioning.get(clientIp) ?? { count: 0, expiresAt: now + workspaceLimitWindow }
+    if (entry.count >= workspaceLimit) {
       response.set('Retry-After', String(Math.max(1, Math.ceil((entry.expiresAt - now) / 1000))))
-      return response.status(429).json({ error: 'Too many sign-in attempts' })
+      return response.status(429).json({ error: 'Too many demo requests' })
     }
+    if (entry.count === 0 && provisioning.size >= trackedClientLimit) {
+      provisioning.delete(provisioning.keys().next().value)
+    }
+    entry.count += 1
+    provisioning.set(clientIp, entry)
     next()
   }
 
-  function recordBadSignIn(request) {
-    if (!badSignIns.has(request.ip) && badSignIns.size >= 1000) {
-      badSignIns.delete(badSignIns.keys().next().value)
-    }
-    const entry = badSignIns.get(request.ip) ?? { count: 0, expiresAt: Date.now() + 15 * 60 * 1000 }
-    entry.count += 1
-    badSignIns.set(request.ip, entry)
-  }
-
-  // Recheck after parsing: queued bodies may finish after another attempt reaches the limit.
-  router.post('/sign-in', signInThrottle, json, signInThrottle, async (request, response) => {
-    if (!exactObject(request.body, ['accessCode']) || typeof request.body.accessCode !== 'string'
-      || request.body.accessCode.length === 0 || request.body.accessCode.length > 2000) {
-      recordBadSignIn(request)
-      return invalid(response)
-    }
-    if (!sameSecret(request.body.accessCode, demoAccessCode)) {
-      recordBadSignIn(request)
-      return unauthorized(response)
-    }
+  router.post('/sign-in', json, reserveWorkspace, async (_request, response) => {
     try {
       const now = new Date()
       const workspace = createWorkspace({ id: randomUUID(), now })
@@ -130,7 +124,6 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
       if (workspaceResult.acknowledged !== true) throw new Error('Workspace was not persisted')
       const sessionResult = await database.collection('reviewerSessions').insertOne(session)
       if (sessionResult.acknowledged !== true) throw new Error('Session was not persisted')
-      badSignIns.delete(request.ip)
       setSessionCookie(response, session.sessionId)
       return response.json({ workspace })
     } catch {
@@ -150,8 +143,7 @@ export function installReviewerRoutes(app, database, { demoAccessCode = '', sess
     }
   })
 
-  router.post('/reset', authenticate, json, async (request, response) => {
-    if (!exactObject(request.body, [])) return invalid(response)
+  router.post('/reset', authenticate, json, reserveWorkspace, async (_request, response) => {
     try {
       const session = response.locals.reviewerSession
       const now = new Date()

@@ -10,7 +10,6 @@ const host = process.env.BIND_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1
 createApp(client.db(), {
   agentToken: process.env.AGENT_TOKEN,
   workspaceId: process.env.AGENT_WORKSPACE_ID ?? 'local-demo',
-  demoAccessCode: process.env.DEMO_ACCESS_CODE,
   sessionSecret: process.env.SESSION_SECRET,
   appOrigin: process.env.APP_ORIGIN ?? 'http://127.0.0.1:5173',
 }).listen(port, host, () => {

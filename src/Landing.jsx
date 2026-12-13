@@ -1,16 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React from 'react'
 import Brand from './Brand.jsx'
 import './landing.css'
 
-export default function Landing({ signedIn, onContinue, onHome, checking, unavailable, onReconnect, accessCode, onAccessCodeChange, onSubmit, busy, signInError, authMessage }) {
-  const [showAccess, setShowAccess] = useState(false)
-  const inputRef = useRef(null)
-  const accessVisible = showAccess || Boolean(authMessage)
-
-  useEffect(() => {
-    if (accessVisible && !signedIn && !checking && !unavailable) inputRef.current?.focus()
-  }, [accessVisible, signedIn, checking, unavailable])
-
+export default function Landing({ hasSession, onContinue, onStart, onHome, checking, unavailable, onReconnect, starting, startError, sessionMessage }) {
   return <div className="landing">
     <header className="landing-header">
       <Brand className="landing-brand" onHome={onHome} />
@@ -40,30 +32,18 @@ export default function Landing({ signedIn, onContinue, onHome, checking, unavai
         </section>
       </div>
 
-      <div id="reviewer-access" className="landing-access">
-        {signedIn ? <button className="landing-primary landing-start" type="button" onClick={onContinue}>
+      <div className="landing-access">
+        {hasSession ? <button className="landing-primary landing-start" type="button" onClick={onContinue}>
           Continue Agent Demo <span aria-hidden="true">→</span>
         </button> : checking ? <p className="landing-feedback" role="status">Checking for an active demo…</p> : unavailable ?
           <><button className="landing-primary" type="button" onClick={onReconnect}>Reconnect to demo</button>
-          <p className="landing-feedback" role="status">The demo is temporarily unavailable.</p></> : accessVisible ?
-          <form className="landing-form" onSubmit={onSubmit}>
-            <label htmlFor="demo-access-code">Demo access code</label>
-            <div className="landing-form-controls">
-              <input id="demo-access-code" ref={inputRef} type="password" value={accessCode} required
-                onChange={(event) => onAccessCodeChange(event.target.value)} autoComplete="off"
-                spellCheck={false} maxLength={2000} disabled={Boolean(busy)} aria-invalid={Boolean(signInError)}
-                aria-describedby={signInError ? 'landing-signin-error' : undefined} />
-              <button className="landing-primary" type="submit" disabled={Boolean(busy) || !accessCode.trim()}>
-                {busy ? 'Signing in…' : 'Sign in'}
-              </button>
-            </div>
-            {signInError && <p id="landing-signin-error" className="landing-feedback landing-error" role="alert">{signInError}</p>}
-          </form> :
-          <button className="landing-primary landing-start" type="button" aria-controls="reviewer-access"
-            onClick={() => setShowAccess(true)}>
-            Try the demo <span aria-hidden="true">→</span>
-          </button>}
-        {!signedIn && authMessage && <p className="landing-feedback" role="status">{authMessage}</p>}
+          <p className="landing-feedback" role="status">The demo is temporarily unavailable.</p></> : <>
+          <button className="landing-primary landing-start" type="button" disabled={starting} onClick={onStart}>
+            {starting ? 'Starting demo…' : <>Try the demo <span aria-hidden="true">→</span></>}
+          </button>
+          {startError && <p className="landing-feedback landing-error" role="alert">{startError}</p>}
+          {sessionMessage && <p className="landing-feedback" role="status">{sessionMessage}</p>}
+        </>}
       </div>
     </main>
   </div>

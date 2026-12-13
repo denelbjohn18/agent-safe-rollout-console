@@ -6,8 +6,9 @@ import express from 'express'
 import { installReviewerRoutes } from './reviewer.js'
 
 const settings = {
-  demoAccessCode: 'test-reviewer-code', sessionSecret: 'test-session-secret', appOrigin: 'http://127.0.0.1:5173',
+  sessionSecret: 'test-session-secret', appOrigin: 'http://127.0.0.1:5173',
 }
+const provisioningLimit = 30
 
 function memoryDatabase() {
   const stored = { workspaces: new Map(), reviewerSessions: new Map() }
@@ -65,7 +66,7 @@ async function serve(context, database, config = settings) {
 
 async function signIn(request, origin = settings.appOrigin) {
   const response = await request('/sign-in', {
-    method: 'POST', body: { accessCode: settings.demoAccessCode }, headers: { origin },
+    method: 'POST', body: {}, headers: { origin },
   })
   assert.equal(response.status, 200)
   const setCookie = response.headers.get('set-cookie')
@@ -74,17 +75,17 @@ async function signIn(request, origin = settings.appOrigin) {
 
 test('missing reviewer configuration fails closed without database access', async (context) => {
   const database = { collection() { assert.fail('unconfigured reviewer database access') } }
-  for (const config of [{}, { ...settings, demoAccessCode: '' }, { ...settings, sessionSecret: '' },
+  for (const config of [{}, { ...settings, sessionSecret: '' },
     { ...settings, appOrigin: 'https://example.com/path' }]) {
     const request = await serve(context, database, config)
     assert.equal((await request('/workspace')).status, 503)
     assert.equal((await request('/sign-in', {
-      method: 'POST', body: { accessCode: settings.demoAccessCode }, headers: { origin: settings.appOrigin },
+      method: 'POST', body: {}, headers: { origin: settings.appOrigin },
     })).status, 503)
   }
 })
 
-test('a sign-in body held open cannot bypass a throttle reached by concurrent requests', { timeout: 3000 }, async (context) => {
+test('a demo start body held open cannot bypass a throttle reached by concurrent requests', { timeout: 5000 }, async (context) => {
   const database = memoryDatabase()
   const app = express()
   let entered
@@ -97,7 +98,7 @@ test('a sign-in body held open cannot bypass a throttle reached by concurrent re
   const server = app.listen(0, '127.0.0.1')
   context.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
   await once(server, 'listening')
-  const body = JSON.stringify({ accessCode: settings.demoAccessCode })
+  const body = JSON.stringify({})
   let complete
   const response = new Promise((resolve, reject) => {
     complete = httpRequest({
@@ -109,17 +110,17 @@ test('a sign-in body held open cannot bypass a throttle reached by concurrent re
     complete.write(body.slice(0, 1))
   })
   await pendingBody
-  for (let i = 0; i < 5; i++) {
-    const denied = await fetch(`http://127.0.0.1:${server.address().port}/api/reviewer/sign-in`, {
+  for (let attempt = 0; attempt < provisioningLimit; attempt += 1) {
+    const started = await fetch(`http://127.0.0.1:${server.address().port}/api/reviewer/sign-in`, {
       method: 'POST', headers: { origin: settings.appOrigin, 'content-type': 'application/json' },
-      body: JSON.stringify({ accessCode: 'incorrect' }),
+      body,
     })
-    assert.equal(denied.status, 401)
-    await denied.arrayBuffer()
+    assert.equal(started.status, 200)
+    await started.arrayBuffer()
   }
   complete.end(body.slice(1))
   assert.equal(await response, 429)
-  assert.equal(database.stored.reviewerSessions.size, 0)
+  assert.equal(database.stored.reviewerSessions.size, provisioningLimit)
 })
 
 test('every reviewer POST requires the exact configured Origin before database access', async (context) => {
@@ -136,7 +137,7 @@ test('every reviewer POST requires the exact configured Origin before database a
   }
 })
 
-test('sign-in creates isolated persistent sessions and secure configured cookie flags', async (context) => {
+test('starting the demo creates isolated persistent sessions and secure configured cookie flags', async (context) => {
   const database = memoryDatabase()
   const request = await serve(context, database)
   const first = await signIn(request)
@@ -205,20 +206,49 @@ test('reset rotates the session credential and preserves the previous workspace'
   assert.ok(rotation.filter.expiresAt.$gt instanceof Date)
 })
 
-test('bad sign-ins are throttled and forwarded IP headers cannot bypass the limit', async (context) => {
-  const request = await serve(context, { collection() { assert.fail('bad sign-in database access') } })
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const response = await request('/sign-in', {
-      method: 'POST', body: { accessCode: 'incorrect' },
-      headers: { origin: settings.appOrigin, 'x-forwarded-for': `192.0.2.${attempt}` },
-    })
-    assert.equal(response.status, 401)
-  }
-  const limited = await request('/sign-in', {
-    method: 'POST', body: { accessCode: settings.demoAccessCode }, headers: { origin: settings.appOrigin },
+test('demo starts and resets share a provisioning limit that forwarded IP headers cannot bypass', async (context) => {
+  const database = memoryDatabase()
+  const request = await serve(context, database)
+  const { cookie } = await signIn(request)
+  const reset = await request('/reset', {
+    method: 'POST', cookie, body: {}, headers: { origin: settings.appOrigin },
   })
-  assert.equal(limited.status, 429)
-  assert.ok(Number(limited.headers.get('retry-after')) > 0)
+  assert.equal(reset.status, 200)
+  const activeCookie = reset.headers.get('set-cookie').split(';')[0]
+  await reset.arrayBuffer()
+  for (let attempt = 2; attempt < provisioningLimit; attempt += 1) {
+    const response = await request('/sign-in', {
+      method: 'POST', body: {},
+      headers: {
+        origin: settings.appOrigin,
+        'x-forwarded-for': `192.0.2.${attempt}`,
+        'x-vercel-forwarded-for': `198.51.100.${attempt}`,
+      },
+    })
+    assert.equal(response.status, 200)
+    await response.arrayBuffer()
+  }
+  for (const path of ['/sign-in', '/reset']) {
+    const limited = await request(path, {
+      method: 'POST', cookie: activeCookie, body: {}, headers: { origin: settings.appOrigin },
+    })
+    assert.equal(limited.status, 429)
+    assert.deepEqual(await limited.json(), { error: 'Too many demo requests' })
+    assert.ok(Number(limited.headers.get('retry-after')) > 0)
+    assert.equal(limited.headers.get('set-cookie'), null)
+  }
+  assert.equal(database.stored.workspaces.size, provisioningLimit)
+  assert.equal((await request('/workspace', { cookie: activeCookie })).status, 200)
+})
+
+test('starting the demo accepts only an empty JSON object', async (context) => {
+  const database = { collection() { assert.fail('invalid demo start database access') } }
+  const request = await serve(context, database)
+  for (const body of [undefined, [], null, { accessCode: 'obsolete' }, { workspaceId: 'other-workspace' }]) {
+    const response = await request('/sign-in', { method: 'POST', body, headers: { origin: settings.appOrigin } })
+    assert.equal(response.status, 400)
+    assert.equal(response.headers.get('set-cookie'), null)
+  }
 })
 
 test('extra client authority fields fail before workspace mutations', async (context) => {
@@ -264,7 +294,7 @@ test('the reviewer demo rejects malformed simulated samples before dispatch', as
     name === 'reviewerSessions' && operation === 'findOne'))
 })
 
-test('an unacknowledged sign-in write never returns a session cookie', async (context) => {
+test('an unacknowledged demo start write never returns a session cookie', async (context) => {
   const request = await serve(context, {
     collection(name) {
       assert.equal(name, 'workspaces', 'unconfirmed workspace must not create a session')
@@ -272,7 +302,7 @@ test('an unacknowledged sign-in write never returns a session cookie', async (co
     },
   })
   const response = await request('/sign-in', {
-    method: 'POST', body: { accessCode: settings.demoAccessCode }, headers: { origin: settings.appOrigin },
+    method: 'POST', body: {}, headers: { origin: settings.appOrigin },
   })
   assert.equal(response.status, 503)
   assert.equal(response.headers.get('set-cookie'), null)

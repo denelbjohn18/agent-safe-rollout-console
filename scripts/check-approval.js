@@ -5,11 +5,10 @@ import { MongoClient } from 'mongodb'
 const mongoUri = process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27018/release_ledger'
 const workspaceId = process.env.AGENT_WORKSPACE_ID ?? 'local-demo'
 const agentToken = process.env.AGENT_TOKEN
-const accessCode = process.env.DEMO_ACCESS_CODE
 const apiUrl = process.env.API_URL ?? 'http://127.0.0.1:3001'
 const appOrigin = process.env.APP_ORIGIN ?? 'http://127.0.0.1:5173'
 const client = new MongoClient(mongoUri, { serverSelectionTimeoutMS: 2000 })
-const secrets = [agentToken, accessCode, process.env.SESSION_SECRET].filter(Boolean)
+const secrets = [agentToken, process.env.SESSION_SECRET].filter(Boolean)
 const target = { service: 'Checkout', rolloutId: 'checkout-r42' }
 
 function same(actual, expected, message) {
@@ -39,25 +38,24 @@ async function readSession(cookie) {
   return result.body.workspace
 }
 
-async function signIn() {
-  const result = await request('/api/reviewer/sign-in', { body: { accessCode } })
-  assert.equal(result.status, 200, 'Reviewer sign-in must succeed with the configured demo access code.')
-  assert.ok(result.cookie, 'Sign-in must set a reviewer session cookie.')
+async function startDemo() {
+  const result = await request('/api/reviewer/sign-in', { body: {} })
+  assert.equal(result.status, 200, 'Starting the demo must create a reviewer session.')
+  assert.ok(result.cookie, 'Starting the demo must set a reviewer session cookie.')
   return { cookie: result.cookie, workspace: await readSession(result.cookie) }
 }
 
 try {
   assert.ok(agentToken?.trim(), 'Set AGENT_TOKEN before running the live check.')
-  assert.ok(accessCode?.trim(), 'Set DEMO_ACCESS_CODE before running the live check.')
   await client.connect()
   const workspaces = client.db().collection('workspaces')
   const existing = await workspaces.findOne({ _id: workspaceId })
   assert.ok(existing, 'Seed the configured agent workspace before running the live check.')
 
-  const first = await signIn()
-  const second = await signIn()
-  assert.notEqual(first.workspace._id, second.workspace._id, 'Independent sign-ins need separate workspaces.')
-  assert.notEqual(first.workspace._id, workspaceId, 'Reviewer sign-in must not reuse the configured agent workspace.')
+  const first = await startDemo()
+  const second = await startDemo()
+  assert.notEqual(first.workspace._id, second.workspace._id, 'Independent demo sessions need separate workspaces.')
+  assert.notEqual(first.workspace._id, workspaceId, 'A demo session must not reuse the configured agent workspace.')
   assert.notEqual(second.workspace._id, workspaceId, 'Each reviewer needs an isolated fixture workspace.')
   const original = await workspaces.findOne({ _id: first.workspace._id })
   const secondBefore = await workspaces.findOne({ _id: second.workspace._id })
@@ -174,7 +172,7 @@ try {
   same(await workspaces.findOne({ _id: workspaceId }), existing,
     'The configured agent workspace must remain intact throughout this check.')
 
-  console.log('PASS: Isolated reviewer sign-ins can approve; the agent credential cannot approve.')
+  console.log('PASS: Isolated reviewer sessions can approve; the agent credential cannot approve.')
   console.log('PASS: Approval kept Checkout rolling at 10%; six concurrent apply calls produced one pause and one Applied event.')
   console.log('PASS: MongoDB preserved traffic, CI, metrics, evidence, audit history, and other workspaces.')
   console.log('PASS: Reset rotated the session and isolated old requests while preserving prior data.')

@@ -13,6 +13,8 @@ import { ApprovalsView, AuditView, GuideNav, RolloutsView } from './Walkthrough.
 import { DEFAULT_CHECKOUT_SAMPLE } from '../shared/checkout-simulation.js'
 
 const tabs = ['rollouts', 'approvals', 'audit']
+const sessionEndedMessage = 'Your session ended. Start the demo to begin a fresh run.'
+const demoLimitMessage = 'Too many demo sessions were started. Please try again later.'
 
 function focusStage() {
   requestAnimationFrame(() => document.querySelector('[data-stage-heading]')?.focus())
@@ -32,9 +34,8 @@ function App() {
   const [workspace, setWorkspace] = useState(null)
   const [tab, setTab] = useState(initialSelection.tab)
   const [selectedRequestId, setSelectedRequestId] = useState(initialSelection.requestId)
-  const [accessCode, setAccessCode] = useState('')
-  const [signInError, setSignInError] = useState('')
-  const [authMessage, setAuthMessage] = useState('')
+  const [startError, setStartError] = useState('')
+  const [sessionMessage, setSessionMessage] = useState('')
   const [busy, setBusy] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState('')
@@ -113,11 +114,11 @@ function App() {
     setNeedsReconcile(false)
   }, [navigate])
 
-  const signedOut = useCallback(() => {
+  const clearSession = useCallback(() => {
     workspaceRef.current = null
     demoDestination.current = null
     setWorkspace(null)
-    setAuth('signed-out')
+    setAuth('no-session')
     setSelectedRequestId(null)
     setDemoResults([])
     setNotice(null)
@@ -140,8 +141,8 @@ function App() {
     } catch (error) {
       if (!mounted.current || sequence !== readSequence.current || controller.signal.aborted) return null
       if (error.status === 401) {
-        if (workspaceRef.current) setAuthMessage('Your session ended. Sign in to start a fresh run.')
-        signedOut()
+        if (workspaceRef.current) setSessionMessage(sessionEndedMessage)
+        clearSession()
       } else {
         setRefreshError('We couldn’t refresh the demo. You’re seeing the last saved information. Refresh before making another change.')
         setNeedsReconcile(true)
@@ -151,7 +152,7 @@ function App() {
     } finally {
       if (mounted.current && sequence === readSequence.current) setRefreshing(false)
     }
-  }, [acceptWorkspace, signedOut])
+  }, [acceptWorkspace, clearSession])
 
   useEffect(() => {
     mounted.current = true
@@ -204,20 +205,17 @@ function App() {
       ?? current.rollouts.find((rollout) => rollout.service === 'Checkout').trafficPercent
   }
 
-  async function signIn(event) {
-    event.preventDefault()
-    if (!beginAction('signin')) return
-    setSignInError('')
+  async function startDemo() {
+    if (!beginAction('start')) return
+    setStartError('')
     try {
-      const body = await reviewerApi('/sign-in', { method: 'POST', body: { accessCode } })
+      const body = await reviewerApi('/sign-in', { method: 'POST', body: {} })
       acceptWorkspace(body.workspace, { fresh: true, enterDemo: true })
-      setAccessCode('')
-      setAuthMessage('')
+      setSessionMessage('')
     } catch (error) {
-      setSignInError(error.status === 401 ? 'That access code was not accepted.' : error.status === 429
-        ? 'Too many sign-in attempts. Please try again later.' : error.status === 403
-          ? 'Sign-in is unavailable from this address. Open the demo from its original link.'
-          : 'Sign-in could not be completed. Please try again.')
+      setStartError(error.status === 429 ? demoLimitMessage : error.status === 403
+        ? 'Open the demo from its original link and try again.'
+        : 'We couldn’t start the demo. Please try again.')
     } finally {
       busyRef.current = false
       setBusy('')
@@ -242,8 +240,8 @@ function App() {
       if (error.body?.results) { setDemoResults(error.body.results); mergeConfirmed(error.body) }
       tone = 'error'
       if (error.status === 401) {
-        signedOut()
-        setAuthMessage('Your session ended. Sign in to start a fresh run.')
+        clearSession()
+        setSessionMessage(sessionEndedMessage)
       } else if (error.status === 409 && error.body?.error === 'Already applied') {
         message = `This approval was already used. Checkout is still paused at ${trafficFor(requestId)}%.`
         tone = 'info'
@@ -254,6 +252,8 @@ function App() {
         showCurrent = true
       } else if (error.status === 403) {
         message = 'This action is unavailable from this address. Open the demo from its original link and try again.'
+      } else if (error.status === 429) {
+        message = demoLimitMessage
       } else {
         message = 'We couldn’t confirm that action.'
         uncertain = true
@@ -318,10 +318,9 @@ function App() {
     {refreshing ? 'Refreshing…' : 'Refresh'}
   </button>
 
-  if (tab === 'home' || auth !== 'ready') return <Landing signedIn={auth === 'ready'} onContinue={continueDemo} onHome={goHome}
+  if (tab === 'home' || auth !== 'ready') return <Landing hasSession={auth === 'ready'} onContinue={continueDemo} onStart={startDemo} onHome={goHome}
     checking={auth === 'checking' || (auth !== 'ready' && refreshing)} unavailable={auth === 'unavailable'} onReconnect={() => refresh()}
-    accessCode={accessCode} onAccessCodeChange={setAccessCode}
-    onSubmit={signIn} busy={busy} signInError={signInError} authMessage={authMessage} />
+    starting={busy === 'start'} startError={startError} sessionMessage={sessionMessage} />
 
   const footer = { updatedAt, refreshButton: !refreshError && refreshButton, notice: notice?.scope === 'reset' ? notice : null }
   return <div className="console-shell">

@@ -1,30 +1,26 @@
 import { test, expect } from '@playwright/test'
 import { MongoClient } from 'mongodb'
 
-const accessCode = process.env.DEMO_ACCESS_CODE
 const origin = process.env.APP_ORIGIN ?? 'http://127.0.0.1:5173'
 
-test.beforeAll(() => {
-  if (!accessCode?.trim()) throw new Error('Set DEMO_ACCESS_CODE before running the browser walkthrough.')
-})
-
-async function signIn(page, landingScreenshot) {
+async function startDemo(page, landingScreenshot) {
   await page.goto('/')
   const start = page.getByRole('button', { name: 'Try the demo', exact: true })
   await expect(start).toBeVisible()
-  const accessInput = page.getByLabel(/access code/i)
-  const signInButton = page.getByRole('button', { name: /^Sign in$/i })
-  await expect(accessInput).toBeHidden()
+  await expect(page.getByLabel(/access code/i)).toHaveCount(0)
+  expect((await page.context().cookies()).some(({ name }) => name === 'rollout_session')).toBe(false)
   if (landingScreenshot) {
     await expectHomeHierarchy(page)
     await expectLaptopStage(page, homeHeading(page), start)
     await expectViewportEdges(page.locator('.landing'))
     await page.screenshot({ path: landingScreenshot, fullPage: true })
   }
+  const started = page.waitForResponse((response) => response.request().method() === 'POST'
+    && response.url().endsWith('/api/reviewer/sign-in'))
   await start.click()
-  if (landingScreenshot) await expectLaptopStage(page, accessInput, signInButton)
-  await accessInput.fill(accessCode)
-  await signInButton.click()
+  const response = await started
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON()).toEqual({})
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
 }
 
@@ -216,12 +212,13 @@ async function expectLaptopGuideFrame(page, ...elements) {
   await expectLaptopStage(page, ...elements)
   await expectViewportEdges(page.locator('.guide-nav'))
   await expectViewportEdges(page.locator('main .work-panel'))
-  const footerGap = await page.locator('.guide-footer').evaluate((footer) => {
-    const contentEnd = footer.parentElement.querySelector('.panel-footer, .audit-row:last-child')
-    return footer.getBoundingClientRect().top - contentEnd.getBoundingClientRect().bottom
-  })
-  expect(footerGap).toBeGreaterThanOrEqual(0)
-  expect(footerGap).toBeLessThanOrEqual(32)
+  const footer = page.locator('.guide-footer')
+  await expectViewportEdges(footer)
+  await expect.poll(() => footer.evaluate((element) => Math.abs(element.getBoundingClientRect().bottom - window.innerHeight)))
+    .toBeLessThanOrEqual(1)
+  const stepOffsets = await page.locator('.guide-nav ol > li').evaluateAll((steps) =>
+    steps.map((step, index) => Math.abs(step.getBoundingClientRect().left - window.innerWidth * index / steps.length)))
+  expect(Math.max(...stepOffsets)).toBeLessThanOrEqual(1)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1)
 }
 
@@ -240,7 +237,8 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1280, height: 600 })
-  await signIn(page, test.info().outputPath('landing.png'))
+  await startDemo(page, test.info().outputPath('landing.png'))
+  await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeFocused()
   const simulation = simulatorPreview(page)
   const errorRate = errorRateSlider(page)
   const requestCount = requestCountSlider(page)
@@ -344,8 +342,10 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
   const outcomes = page.getByRole('list', { name: 'Agent actions', exact: true })
   const pauseDetails = page.getByRole('button', { name: 'View pause details', exact: true })
   await expectLaptopGuideFrame(page, outcomes, pauseDetails)
-  await expect.poll(() => outcomes.evaluate((list) => list.getBoundingClientRect().width / window.innerWidth))
-    .toBeGreaterThanOrEqual(0.7)
+  await expect.poll(() => outcomes.evaluate((list) => {
+    const { left, right } = list.getBoundingClientRect()
+    return Math.max(left, window.innerWidth - right)
+  })).toBeLessThanOrEqual(28)
   await pauseDetails.click()
   await page.setViewportSize({ width: 1280, height: 600 })
   await expectPauseHierarchy(page, preview, retry)
@@ -389,7 +389,7 @@ test('reviewer completes the persisted walkthrough at 1280×600', async ({ page 
 
 test('the agent saves samples without requesting a pause when the demo rules are not met', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
-  await signIn(page)
+  await startDemo(page)
   const seeded = await workspace(page)
   const run = page.getByRole('button', { name: 'Run demo agent', exact: true })
   const lastRun = page.getByRole('region', { name: 'Last run', exact: true })
@@ -433,7 +433,7 @@ test('the agent saves samples without requesting a pause when the demo rules are
 
 test('home resumes the displayed approval and clears it when the session ends', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await signIn(page)
+  await startDemo(page)
   const selected = await runAndReview(page)
   const before = await workspace(page)
   const approvalsUrl = new URL('/#approvals', origin).href
@@ -482,11 +482,8 @@ test('home resumes the displayed approval and clears it when the session ends', 
   await page.context().clearCookies()
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect(continueDemo(page)).toHaveCount(0)
-  await expect(page.getByText('Your session ended. Sign in to start a fresh run.')).toBeVisible()
-  const accessInput = page.getByLabel(/access code/i)
-  await expect(accessInput).toBeFocused()
-  await accessInput.fill(accessCode)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Your session ended. Start the demo to begin a fresh run.')).toBeVisible()
+  await page.getByRole('button', { name: 'Try the demo', exact: true }).click()
   const checkoutHeading = page.getByRole('heading', { name: 'Checkout', exact: true })
   await expect(checkoutHeading).toBeFocused()
   expect((await workspace(page))._id).not.toBe(before._id)
@@ -505,8 +502,8 @@ test('two reviewers stay isolated and reset preserves the abandoned workspace', 
     await mongo.connect()
     const first = await firstContext.newPage()
     const second = await secondContext.newPage()
-    await signIn(first)
-    await signIn(second)
+    await startDemo(first)
+    await startDemo(second)
     const selected = await runAndReview(first)
     await first.getByRole('button', { name: 'Approve pause', exact: true }).click()
     await expect(first.getByRole('button', { name: 'Run agent to pause', exact: true })).toBeVisible()
@@ -578,15 +575,8 @@ test('390px keyboard review keeps controls focused and the evidence readable', a
     await tabTo(page, start)
     await expectFocusIndicator(start)
     await page.keyboard.press('Enter')
-    const accessInput = page.getByLabel(/access code/i)
-    await expect(accessInput).toBeFocused()
-    await expectNoHorizontalOverflow(page)
-    await page.keyboard.type(accessCode)
-    const signInButton = page.getByRole('button', { name: /^Sign in$/i })
-    await tabTo(page, signInButton)
-    await expectFocusIndicator(signInButton)
-    await page.keyboard.press('Enter')
-    await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeFocused()
+    await expect(page.getByLabel(/access code/i)).toHaveCount(0)
     await expectNoHorizontalOverflow(page)
     const errorRate = errorRateSlider(page)
     await expect(errorRate).toHaveValue('0.4')
@@ -652,7 +642,7 @@ test('390px keyboard review keeps controls focused and the evidence readable', a
 })
 
 test('a failed agent run reports the error without waiting for the animation', async ({ page }) => {
-  await signIn(page)
+  await startDemo(page)
   await pausePresentationClock(page)
   await page.route('**/api/reviewer/demo/run', (route) => route.fulfill({
     status: 503,
@@ -668,7 +658,7 @@ test('a failed agent run reports the error without waiting for the animation', a
 })
 
 test('a failed workspace refresh preserves the selected request and recovers with Refresh', async ({ page }) => {
-  await signIn(page)
+  await startDemo(page)
   const selected = await runAndReview(page)
   const before = await workspace(page)
   await requestDetails(page).click()

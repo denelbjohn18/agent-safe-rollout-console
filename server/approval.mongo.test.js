@@ -31,7 +31,6 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
   const sessions = database.collection('reviewerSessions')
   const appOrigin = 'http://127.0.0.1:5173'
   const agentToken = `agent-${randomUUID()}`
-  const demoAccessCode = `access-${randomUUID()}`
   const sessionSecret = `${randomUUID()}${randomUUID()}`
   const target = { service: 'Checkout', rolloutId: 'checkout-r42' }
   const withoutAudit = ({ auditEvents: _events, ...fields }) => fields
@@ -106,7 +105,7 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
     await prepare(workspace)
     await workspaces.insertOne(workspace)
     const server = createApp(wrapDatabase(database), {
-      agentToken, workspaceId: workspace._id, demoAccessCode, sessionSecret, appOrigin,
+      agentToken, workspaceId: workspace._id, sessionSecret, appOrigin,
     }).listen(0, '127.0.0.1')
     testContext.after(() => new Promise((resolve, reject) => {
       server.closeAllConnections()
@@ -126,7 +125,7 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
       return { status: response.status, body: await response.json(), headers: response.headers }
     }
     async function signIn() {
-      const result = await request('/api/reviewer/sign-in', { body: { accessCode: demoAccessCode } })
+      const result = await request('/api/reviewer/sign-in', { body: {} })
       assert.equal(result.status, 200)
       const setCookie = result.headers.get('set-cookie')
       assert.ok(setCookie)
@@ -140,7 +139,7 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
       assert.equal(read.status, 200)
       assert.equal(typeof read.body.workspace._id, 'string')
       assert.notEqual(read.body.workspace._id, workspace._id)
-      for (const secret of [agentToken, demoAccessCode, sessionSecret]) {
+      for (const secret of [agentToken, sessionSecret]) {
         assert.ok(!JSON.stringify(read.body).includes(secret))
       }
       return { cookie, workspace: read.body.workspace }
@@ -569,7 +568,7 @@ test('reviewer approval and one-time agent apply persist through HTTP and MongoD
     assert.equal((await app.request('/api/reviewer/workspace', { cookie: tampered })).status, 401)
     for (const origin of [null, 'https://untrusted.example']) {
       assert.equal((await app.request('/api/reviewer/reset', { cookie: reviewer.cookie, body: {}, origin })).status, 403)
-      assert.equal((await app.request('/api/reviewer/sign-in', { body: { accessCode: demoAccessCode }, origin })).status, 403)
+      assert.equal((await app.request('/api/reviewer/sign-in', { body: {}, origin })).status, 403)
     }
     const browserAgent = await app.request('/api/agent/tools', { cookie: reviewer.cookie, body: applyInput(randomUUID()) })
     assert.equal(browserAgent.status, 401)

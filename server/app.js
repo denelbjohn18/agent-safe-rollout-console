@@ -5,8 +5,8 @@ import { agentActor, executeAgentTool } from './agent-tools.js'
 import { installReviewerRoutes } from './reviewer.js'
 
 export function createApp(database, {
-  agentToken = '', workspaceId = 'local-demo', demoAccessCode = '', sessionSecret = '',
-  appOrigin = 'http://127.0.0.1:5173',
+  agentToken = '', workspaceId = 'local-demo', sessionSecret = '',
+  appOrigin = 'http://127.0.0.1:5173', provisioningClientIp,
 } = {}) {
   const app = express()
   const expectedToken = Buffer.from(agentToken)
@@ -31,7 +31,7 @@ export function createApp(database, {
     return response.status(result.status).json(result.body)
   })
 
-  installReviewerRoutes(app, database, { demoAccessCode, sessionSecret, appOrigin })
+  installReviewerRoutes(app, database, { sessionSecret, appOrigin, provisioningClientIp })
 
   app.use('/api/agent/tools', (error, _request, response, next) => {
     if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large'
